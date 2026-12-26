@@ -94,7 +94,7 @@ export function trackPicker(form) {
   const subtitles = form.querySelector('[name="subtitle"]');
   const title = form.querySelector('[name="title"]');
   const format = form.querySelector("#format");
-  const details = form.querySelector("#source-details");
+  const details = form.querySelector("#source-details, [data-source-details]");
   let plan;
 
   function updateDetails() {
@@ -136,7 +136,7 @@ export function trackPicker(form) {
   return {
     show(source) {
       plan = source;
-      format.textContent = labels[plan.kind];
+      if (format) format.textContent = labels[plan.kind];
       options(quality, plan.video, videoLabel, plan.video.length ? "" : "Original quality");
       quality.disabled = plan.video.length < 2;
       audio.value = subtitles.value = "";

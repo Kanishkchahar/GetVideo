@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 from live import atomic_json, live_download, replace_live_source
-from media import SUBTITLE_FORMATS, describe_error, http_url, inspect, inspect_detected, vod_download
+from media import SUBTITLE_FORMATS, describe_error, http_url, inspect, vod_download
 
 ROOT = Path(os.environ.get("GETVIDEO_STATE", Path.home() / ".local/share/getvideo")).resolve()
 OUTPUT = Path(os.environ.get("GETVIDEO_OUTPUT", Path.home() / "Downloads/GetVideo")).resolve()
@@ -149,14 +149,9 @@ def handle(message):
         root = ROOT / "jobs"
         entries = sorted(root.glob("*/state.json"), key=lambda file: file.stat().st_mtime, reverse=True)
         return [state_for(file.parent) for file in entries[:100]]
-    if action in {"inspect", "inspect-detected"}:
+    if action == "inspect":
         if missing := dependencies():
             raise ValueError("Install " + ", ".join(missing) + " to inspect and download media.")
-        if action == "inspect-detected":
-            sources = message.get("urls")
-            if not isinstance(sources, list) or not all(isinstance(url, str) for url in sources):
-                raise ValueError("Expected a list of detected HLS playlists.")
-            return inspect_detected(sources)
         return inspect(http_url(message["url"]))
     if action == "start":
         if missing := dependencies():

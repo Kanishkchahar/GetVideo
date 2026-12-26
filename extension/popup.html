@@ -13,22 +13,33 @@
     <a href="dashboard.html" target="_blank">Open dashboard</a>
   </header>
   <p id="detection-status" class="muted" role="status">Checking this tab…</p>
-  <section id="picker-panel" hidden>
-    <label>Stream<select id="stream"></select></label>
-    <p id="popup-feedback" class="muted" role="status"></p>
-    <button id="retry" type="button" class="secondary" hidden>Retry inspection</button>
-    <form id="popup-download" hidden>
-      <strong id="format"></strong>
-      <p id="source-details" class="source-details muted" hidden></p>
-      <div class="track-row">
-        <label>Resolution<select name="video"></select></label>
-        <label>Audio language<select name="audio"></select></label>
-        <label>Subtitles<select name="subtitle"></select></label>
+  <ul id="streams" class="streams" aria-label="Detected streams" hidden></ul>
+  <template id="stream-card">
+    <li class="stream-card">
+      <div class="stream-heading">
+        <strong data-name></strong>
+        <span data-kind class="stream-kind"></span>
+        <small data-host></small>
       </div>
-      <label>Save as<input name="title" maxlength="160"></label>
-      <button type="submit"></button>
-    </form>
-  </section>
+      <p data-status class="stream-status muted" role="status"></p>
+      <button data-retry class="secondary" type="button" hidden>Retry</button>
+      <form hidden>
+        <p data-source-details class="source-details muted" hidden></p>
+        <div class="track-row">
+          <label>Resolution<select name="video"></select></label>
+          <label>Audio language<select name="audio"></select></label>
+          <label>Subtitles<select name="subtitle"></select></label>
+        </div>
+        <div class="stream-actions">
+          <details>
+            <summary>File name</summary>
+            <label>Save as<input name="title" maxlength="160"></label>
+          </details>
+          <button type="submit"></button>
+        </div>
+      </form>
+    </li>
+  </template>
   <button id="detection" type="button" class="secondary" hidden>Enable stream detection</button>
 </body>
 </html>

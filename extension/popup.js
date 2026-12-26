@@ -3,30 +3,107 @@ import {call, extensionApi, trackPicker} from "./tracks.js";
 const permission = {origins: ["http://*/*", "https://*/*"]};
 const [tab] = await extensionApi.tabs.query({active: true, currentWindow: true});
 const key = `tab:${tab?.id}`;
-const button = document.querySelector("#detection");
+const detection = document.querySelector("#detection");
 const status = document.querySelector("#detection-status");
-const stream = document.querySelector("#stream");
-const panel = document.querySelector("#picker-panel");
-const feedback = document.querySelector("#popup-feedback");
-const retry = document.querySelector("#retry");
-const form = document.querySelector("#popup-download");
-const submit = form.querySelector('button[type="submit"]');
-const picker = trackPicker(form);
+const streams = document.querySelector("#streams");
+const template = document.querySelector("#stream-card");
+const cards = new Map();
+const waiting = new Set();
+const MAX_INSPECTIONS = 2;
 
 let enabled;
-let current;
-let inspection = 0;
 let renderRequest = 0;
-let starting = false;
+let inspecting = 0;
 
-function isPlaylist(entry) {
-  return ["HLS", "DASH"].includes(entry.kind);
+function priority(entry) {
+  return entry.kind === "HLS" || entry.kind === "DASH" ? 0 : 1;
 }
 
-function streamLabel(entry) {
+function streamKind(entry, plan) {
+  if (plan.kind === "live") return "Live HLS";
+  if (plan.kind === "hls") return plan.mediaPlaylist ? "HLS rendition" : "HLS master";
+  return entry.kind;
+}
+
+function inspectVisible() {
+  while (inspecting < MAX_INSPECTIONS && waiting.size) {
+    const card = waiting.values().next().value;
+    waiting.delete(card);
+    void inspect(card);
+  }
+}
+
+function schedule(card) {
+  waiting.add(card);
+  inspectVisible();
+}
+
+async function inspect(card) {
+  inspecting++;
+  card.retry.hidden = true;
+  card.feedback.textContent = "Reading stream details…";
+  try {
+    const plan = await call("inspect", {url: card.entry.url});
+    if (cards.get(card.entry.url) !== card) return;
+    card.type.textContent = streamKind(card.entry, plan);
+    card.picker.show(plan);
+    card.submit.textContent = plan.kind === "live" ? "Record live" : "Download";
+    card.feedback.textContent = plan.mediaPlaylist ? "Single HLS rendition" : "";
+  } catch (error) {
+    if (cards.get(card.entry.url) !== card) return;
+    card.feedback.textContent = error.message;
+    card.retry.hidden = false;
+  } finally {
+    inspecting--;
+    inspectVisible();
+  }
+}
+
+const observer = new IntersectionObserver(items => {
+  for (const item of items) {
+    if (!item.isIntersecting) continue;
+    observer.unobserve(item.target);
+    const card = cards.get(item.target.dataset.url);
+    if (card) schedule(card);
+  }
+}, {root: streams, rootMargin: "90px 0px"});
+
+function createCard(entry) {
+  const node = template.content.firstElementChild.cloneNode(true);
   const url = new URL(entry.url);
-  const filename = url.pathname.split("/").at(-1);
-  return `${entry.kind} · ${filename || url.hostname}`;
+  const name = node.querySelector("[data-name]");
+  const host = node.querySelector("[data-host]");
+  const form = node.querySelector("form");
+  const card = {
+    entry, node, form, picker: trackPicker(form), type: node.querySelector("[data-kind]"),
+    feedback: node.querySelector("[data-status]"), retry: node.querySelector("[data-retry]"),
+    submit: form.querySelector('button[type="submit"]'),
+  };
+  node.dataset.url = entry.url;
+  name.title = name.textContent = url.pathname.split("/").filter(Boolean).at(-1) || url.hostname;
+  host.title = host.textContent = url.host;
+  card.type.textContent = entry.kind;
+  card.feedback.textContent = "Waiting to read stream details…";
+  card.retry.addEventListener("click", () => {
+    card.retry.hidden = true;
+    schedule(card);
+  });
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (card.submit.disabled) return;
+    card.submit.disabled = true;
+    card.feedback.textContent = "";
+    try {
+      const job = await call("start", {url: entry.url, ...card.picker.selection()});
+      card.feedback.textContent = job.kind === "live" ? "Recording started. See dashboard for progress."
+        : "Download started. See dashboard for progress.";
+    } catch (error) {
+      card.feedback.textContent = error.message;
+    } finally {
+      card.submit.disabled = false;
+    }
+  });
+  return card;
 }
 
 async function render() {
@@ -34,79 +111,32 @@ async function render() {
   const [permissionGranted, stored] = await Promise.all([
     extensionApi.permissions.contains(permission), extensionApi.storage.session.get(key),
   ]);
-  if (request !== renderRequest || starting) return;
+  if (request !== renderRequest) return;
   enabled = permissionGranted;
   const entries = stored[key] ?? [];
-  const ordered = [...entries].sort((a, b) => Number(isPlaylist(b)) - Number(isPlaylist(a)));
-  button.textContent = enabled ? "Disable stream detection" : "Enable stream detection";
-  button.hidden = false;
+  const visible = new Set(entries.map(entry => entry.url));
+  for (const [url, card] of cards) {
+    if (visible.has(url)) continue;
+    observer.unobserve(card.node);
+    waiting.delete(card);
+    card.node.remove();
+    cards.delete(url);
+  }
+  detection.textContent = enabled ? "Disable stream detection" : "Enable stream detection";
+  detection.hidden = false;
   status.hidden = Boolean(entries.length);
   status.textContent = enabled ? "Play a video to detect its media link." : "Allow site access to detect playing videos.";
-  panel.hidden = !entries.length;
-  stream.replaceChildren(...ordered.map(entry => new Option(streamLabel(entry), entry.url)));
-  stream.disabled = ordered.length < 2;
-  const next = ordered.find(entry => entry.url === current)?.url ?? ordered[0]?.url;
-  if (next) stream.value = next;
-  if (next !== current) {
-    const hls = ordered[0]?.kind === "HLS" ? ordered.filter(entry => entry.kind === "HLS") : [];
-    void inspectStream(next, hls.slice(0, 4).map(entry => entry.url));
+  streams.hidden = !entries.length;
+  for (const entry of [...entries].sort((a, b) => priority(a) - priority(b))) {
+    if (cards.has(entry.url)) continue;
+    const card = createCard(entry);
+    cards.set(entry.url, card);
+    streams.append(card.node);
+    observer.observe(card.node);
   }
 }
 
-async function inspectStream(url, alternatives = []) {
-  current = url;
-  const request = ++inspection;
-  picker.hide();
-  retry.hidden = true;
-  if (!url) {
-    feedback.textContent = "";
-    return;
-  }
-  feedback.textContent = "Reading resolution, audio and subtitles…";
-  try {
-    const selected = alternatives.length > 1
-      ? await call("inspect-detected", {urls: alternatives})
-      : {url, plan: await call("inspect", {url})};
-    if (request !== inspection) return;
-    current = stream.value = selected.url;
-    picker.show(selected.plan);
-    feedback.textContent = selected.plan.mediaPlaylist
-      ? "This link contains one HLS rendition. The master playlist lists any other available tracks."
-      : "";
-  } catch (error) {
-    if (request !== inspection) return;
-    feedback.textContent = error.message;
-    retry.textContent = "Retry inspection";
-    retry.hidden = false;
-  }
-}
-
-stream.addEventListener("change", () => void inspectStream(stream.value));
-retry.addEventListener("click", () => void inspectStream(current));
-
-form.addEventListener("submit", async event => {
-  event.preventDefault();
-  if (starting || form.hidden) return;
-  starting = true;
-  submit.disabled = stream.disabled = button.disabled = true;
-  feedback.textContent = "";
-  try {
-    const job = await call("start", {url: current, ...picker.selection()});
-    picker.hide();
-    feedback.textContent = job.kind === "live" ? "Recording started. See the dashboard for progress." :
-      "Download started. See the dashboard for progress.";
-    retry.textContent = "Show track options";
-    retry.hidden = false;
-  } catch (error) {
-    feedback.textContent = error.message;
-  } finally {
-    starting = false;
-    submit.disabled = button.disabled = false;
-    await render();
-  }
-});
-
-button.addEventListener("click", async () => {
+detection.addEventListener("click", async () => {
   if (enabled) {
     await extensionApi.permissions.remove(permission);
     await extensionApi.storage.session.clear();
