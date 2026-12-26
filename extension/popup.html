@@ -10,7 +10,11 @@
 <body class="popup">
   <header class="popup-header">
     <strong class="brand">GetVideo</strong>
-    <a href="dashboard.html" target="_blank">Open dashboard</a>
+    <nav aria-label="GetVideo views">
+      <button id="detection" type="button" class="secondary" hidden>Enable stream detection</button>
+      <a id="expand-view" target="_blank" hidden>Expand view</a>
+      <a href="dashboard.html" target="_blank">Open dashboard</a>
+    </nav>
   </header>
   <p id="detection-status" class="muted" role="status">Checking this tab…</p>
   <ul id="streams" class="streams" aria-label="Detected streams" hidden></ul>
@@ -24,22 +28,23 @@
       <p data-status class="stream-status muted" role="status"></p>
       <button data-retry class="secondary" type="button" hidden>Retry</button>
       <form hidden>
-        <p data-source-details class="source-details muted" hidden></p>
-        <div class="track-row">
-          <label>Resolution<select name="video"></select></label>
-          <label>Audio language<select name="audio"></select></label>
-          <label>Subtitles<select name="subtitle"></select></label>
+        <div class="stream-controls">
+          <div class="track-row">
+            <label>Resolution<select name="video"></select></label>
+            <label>Audio language<select name="audio"></select></label>
+            <label>Subtitles<select name="subtitle"></select></label>
+          </div>
+          <button type="submit"></button>
         </div>
         <div class="stream-actions">
+          <p data-source-details class="source-details muted" hidden></p>
           <details>
             <summary>File name</summary>
             <label>Save as<input name="title" maxlength="160"></label>
           </details>
-          <button type="submit"></button>
         </div>
       </form>
     </li>
   </template>
-  <button id="detection" type="button" class="secondary" hidden>Enable stream detection</button>
 </body>
 </html>

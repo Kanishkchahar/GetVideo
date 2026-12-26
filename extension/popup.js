@@ -1,12 +1,26 @@
 import {call, extensionApi, trackPicker} from "./tracks.js";
 
 const permission = {origins: ["http://*/*", "https://*/*"]};
-const [tab] = await extensionApi.tabs.query({active: true, currentWindow: true});
+const source = new URLSearchParams(location.search).get("tab");
+const expanded = source !== null;
+document.body.classList.toggle("expanded", expanded);
+
+async function sourceTab() {
+  if (!expanded) {
+    const [active] = await extensionApi.tabs.query({active: true, currentWindow: true});
+    return active;
+  }
+  if (/^\d+$/.test(source)) return extensionApi.tabs.get(Number(source)).catch(() => null);
+  return null;
+}
+
+const tab = await sourceTab();
 const key = `tab:${tab?.id}`;
 const detection = document.querySelector("#detection");
 const status = document.querySelector("#detection-status");
 const streams = document.querySelector("#streams");
 const template = document.querySelector("#stream-card");
+const expandView = document.querySelector("#expand-view");
 const cards = new Map();
 const waiting = new Set();
 const MAX_INSPECTIONS = 2;
@@ -14,6 +28,11 @@ const MAX_INSPECTIONS = 2;
 let enabled;
 let renderRequest = 0;
 let inspecting = 0;
+
+if (!expanded && tab?.id != null) {
+  expandView.href = `popup.html?tab=${tab.id}`;
+  expandView.hidden = false;
+}
 
 function priority(entry) {
   return entry.kind === "HLS" || entry.kind === "DASH" ? 0 : 1;
@@ -64,9 +83,9 @@ const observer = new IntersectionObserver(items => {
     if (!item.isIntersecting) continue;
     observer.unobserve(item.target);
     const card = cards.get(item.target.dataset.url);
-    if (card) schedule(card);
+    if (card?.node === item.target) schedule(card);
   }
-}, {root: streams, rootMargin: "90px 0px"});
+}, {root: expanded ? null : streams, rootMargin: "90px 0px"});
 
 function createCard(entry) {
   const node = template.content.firstElementChild.cloneNode(true);
@@ -125,7 +144,8 @@ async function render() {
   detection.textContent = enabled ? "Disable stream detection" : "Enable stream detection";
   detection.hidden = false;
   status.hidden = Boolean(entries.length);
-  status.textContent = enabled ? "Play a video to detect its media link." : "Allow site access to detect playing videos.";
+  status.textContent = expanded && !tab ? "The source tab has closed."
+    : enabled ? "Play a video to detect its media link." : "Allow site access to detect playing videos.";
   streams.hidden = !entries.length;
   for (const entry of [...entries].sort((a, b) => priority(a) - priority(b))) {
     if (cards.has(entry.url)) continue;
