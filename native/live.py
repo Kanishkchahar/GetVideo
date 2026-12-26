@@ -1,11 +1,14 @@
 """Record complete HLS segments and rebuild a local playlist for FFmpeg."""
+import filecmp
 import json
 import math
 import shutil
 import subprocess
+import tempfile
 import time
 from datetime import datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 
 from media import attributes, describe_error, fetch, hls_rows, hls_variants, http_url, read_manifest
@@ -168,8 +171,13 @@ def track_urls(job):
     base, rows = read_hls(job["url"])
     variants, renditions = hls_variants(base, rows)
     if not variants:
+        if not any(line.startswith(("#EXTINF:", "#EXT-X-TARGETDURATION:")) for line in rows):
+            raise ValueError("Use the media playlist or a master playlist with video variants.")
         return [base]
-    video = variants[int(job.get("video") or "0")]
+    variant_index = int(job.get("video") or "0")
+    if not 0 <= variant_index < len(variants):
+        raise ValueError("The selected quality is no longer offered by this source.")
+    video = variants[variant_index]
     urls = [video["url"]]
     tracks = [(index, track) for index, track in enumerate(renditions)
               if track.get("TYPE") == "AUDIO" and track.get("GROUP-ID") == video.get("AUDIO")]
@@ -185,6 +193,53 @@ def track_urls(job):
     if chosen:
         urls.append(chosen["url"])
     return urls
+
+
+def playlist_identity(url):
+    parts = urlsplit(url)
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    return parts.scheme, parts.hostname, port, parts.path or "/"
+
+
+def verify_track_continuity(track, segments):
+    if not track.items:
+        return
+    available = {segment["sequence"]: segment for segment in segments if not segment["gap"]}
+    for saved in reversed(track.items):
+        segment = available.get(saved["sequence"])
+        if segment is None:
+            continue
+        # A byte comparison also works with journals written before link replacement existed.
+        with tempfile.TemporaryDirectory(dir=track.directory) as temporary:
+            candidate = Path(temporary) / "candidate"
+            transfer(segment["url"], candidate, segment["span"])
+            if filecmp.cmp(track.directory / saved["name"], candidate, shallow=False):
+                return
+        raise ValueError("The replacement playlist returned different media for a saved segment.")
+    previous = track.items[-1]
+    first = next(iter(available.values()), None)
+    # Without overlapping bytes, require a forward sequence and a consistent wall-clock boundary.
+    if (first and first["sequence"] >= track.next_sequence
+            and first["programTime"] is not None and previous.get("programTime") is not None
+            and first["programTime"] >= previous["programTime"] + previous["duration"] - 0.1):
+        return
+    raise ValueError("The new playlist cannot be matched to the saved timeline. Save the cached recording.")
+
+
+def replace_live_source(job, directory, new_url):
+    if playlist_identity(job["url"]) != playlist_identity(new_url):
+        raise ValueError("Use a fresh URL for the original playlist on the same host and path.")
+    track_file = directory / "tracks.json"
+    urls = track_urls({**job, "url": new_url})
+    if track_file.exists():
+        originals = json.loads(track_file.read_text())
+        if [playlist_identity(url) for url in originals] != [playlist_identity(url) for url in urls]:
+            raise ValueError("The new playlist must offer the same selected video and audio tracks.")
+    for index, url in enumerate(urls):
+        base, rows = read_hls(url)
+        segments, _, _ = media_segments(base, rows)
+        verify_track_continuity(Track(directory / f"track-{index}"), segments)
+    atomic_json(track_file, urls)
 
 
 def mux(directory, tracks, update):
@@ -227,6 +282,7 @@ def live_download(job, directory, update, finalize=False):
         last_count = sum(len(track.items) for track in tracks)
         while not stopping():
             ended, delay, errors = True, 6, []
+            denied = False
             for url, track in zip(urls, tracks):
                 if stopping():
                     break
@@ -239,9 +295,14 @@ def live_download(job, directory, update, finalize=False):
                 except (ValueError, OSError) as error:
                     ended = False
                     errors.append(describe_error(error))
+                    if isinstance(error, HTTPError):
+                        denied = denied or error.code in {401, 403}
+                        error.close()
             count = sum(len(track.items) for track in tracks)
             missed = sum(entry["missed"] for track in tracks for entry in track.items)
             update(segments=count, missed=missed, detail=errors[0] if errors else "")
+            if denied and not stopping():
+                raise ValueError("The server rejected the media link. Use a fresh playlist URL to continue.")
             if count != last_count:
                 last_count, last_progress = count, time.monotonic()
             if ended:

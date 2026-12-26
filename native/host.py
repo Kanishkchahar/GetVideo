@@ -12,7 +12,7 @@ import time
 import uuid
 from pathlib import Path
 
-from live import atomic_json, live_download
+from live import atomic_json, live_download, replace_live_source
 from media import describe_error, http_url, inspect, vod_download
 
 ROOT = Path(os.environ.get("GETVIDEO_STATE", Path.home() / ".local/share/getvideo")).resolve()
@@ -49,7 +49,7 @@ def state_for(directory):
     return state
 
 
-def start_worker(directory, mode="run"):
+def start_worker(directory, mode="run", replacement=None):
     with (directory / "worker.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -58,6 +58,8 @@ def start_worker(directory, mode="run"):
         state = load(directory / "state.json")
         if state["status"] == "complete":
             raise ValueError("This job is already complete.")
+        if replacement is not None:
+            replace_live_source(load(directory / "job.json"), directory, replacement)
         for name in ("stop", "pause"):
             (directory / name).unlink(missing_ok=True)
         state.update(status="queued", detail="", updated=time.time())
@@ -170,10 +172,14 @@ def handle(message):
         })
         start_worker(directory)
         return state_for(directory)
-    if action in {"resume", "stop", "pause", "finalize"}:
+    if action in {"resume", "stop", "pause", "finalize", "replace-live-source"}:
         directory = job_path(message.get("id"))
         state = state_for(directory)
-        if action in {"resume", "finalize"}:
+        if action == "replace-live-source":
+            if state["kind"] != "live" or state["status"] not in {"failed", "interrupted"}:
+                raise ValueError("A new URL can be supplied for an interrupted live recording.")
+            start_worker(directory, replacement=http_url(message["url"]))
+        elif action in {"resume", "finalize"}:
             if action == "finalize" and state["kind"] != "live":
                 raise ValueError("Only a live recording can be finalized from its cache.")
             start_worker(directory, action)

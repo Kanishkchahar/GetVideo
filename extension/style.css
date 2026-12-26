@@ -49,6 +49,12 @@ a { color: var(--accent); font-weight: 650; text-underline-offset: .16em; }
 .job p { font-size: .9rem; overflow-wrap: anywhere; }
 .job-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
 .job-actions button { min-height: 2.35rem; font-size: .88rem; }
+dialog {
+  width: min(100% - 2rem, 31rem); padding: 1.5rem; border: 1px solid var(--line);
+  border-radius: .75rem; background: white; color: inherit;
+}
+dialog::backdrop { background: #16241f80; }
+dialog label, dialog .job-actions { margin-top: 1rem; }
 progress { accent-color: var(--accent); width: 100%; }
 .popup { width: 340px; padding: 1rem; }
 .popup p { padding-block: .75rem; font-size: .88rem; }

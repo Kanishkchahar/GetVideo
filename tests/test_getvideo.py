@@ -9,6 +9,8 @@ import unittest
 from email.message import Message
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "native"))
@@ -105,7 +107,7 @@ class MediaChecks(unittest.TestCase):
                        cwd=audio, check=True, capture_output=True)
 
     def fake_fetch(self, url, span=None):
-        relative = url.removeprefix("https://fixtures.example.test/")
+        relative = urlsplit(url).path.lstrip("/")
         path = self.root / relative
         types = {".m3u8": "application/vnd.apple.mpegurl", ".mpd": "application/dash+xml"}
         data = path.read_bytes()
@@ -142,6 +144,53 @@ class MediaChecks(unittest.TestCase):
             output = live.live_download({"url": source}, directory, lambda **_: None)
             self.assertEqual(output.suffix, ".mp4")
             self.assertEqual(self.probe(output), {"video"})
+
+    def test_expired_live_link_can_be_replaced_without_losing_cached_segments(self):
+        original = "https://fixtures.example.test/hls/index.m3u8?token=expired"
+        refreshed = "https://fixtures.example.test/hls/index.m3u8?token=fresh"
+        wrong = "https://fixtures.example.test/hls/index.m3u8?token=wrong-stream"
+        playlist = (self.root / "hls/index.m3u8").read_text()
+        segments, _, _ = live.media_segments(original, media.hls_rows(playlist))
+
+        def fetch(url, span=None):
+            if url == original:
+                raise HTTPError(url, 403, "Expired", {}, None)
+            if url == wrong:
+                return FixtureResponse(url, playlist.replace("index0.ts", "index3.ts").encode(),
+                                       "application/vnd.apple.mpegurl")
+            return self.fake_fetch(url, span)
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(live, "fetch", fetch):
+            directory = Path(temp)
+            track = live.Track(directory / "track-0")
+            track.collect(segments[:1], lambda: False)
+            cached = track.index.read_bytes()
+            track_file = directory / "tracks.json"
+            live.atomic_json(track_file, [original])
+            with self.assertRaisesRegex(ValueError, "fresh playlist URL"):
+                live.live_download({"url": original}, directory, lambda **_: None)
+            with self.assertRaisesRegex(ValueError, "different media"):
+                live.replace_live_source({"url": original}, directory, wrong)
+            self.assertEqual(json.loads(track_file.read_text()), [original])
+            live.replace_live_source({"url": original}, directory, refreshed)
+            self.assertEqual(json.loads(track_file.read_text()), [refreshed])
+            self.assertEqual(track.index.read_bytes(), cached)
+            output = live.live_download({"url": original}, directory, lambda **_: None)
+            self.assertEqual(len(live.Track(track.directory).items), len(segments))
+            self.assertEqual(self.probe(output), {"video"})
+
+    def test_live_replacement_after_window_advances_requires_timestamps(self):
+        source = "https://fixtures.example.test/hls/index.m3u8"
+        playlist = (self.root / "hls/index.m3u8").read_text().replace(
+            "#EXTINF:", "#EXT-X-PROGRAM-DATE-TIME:2026-01-01T00:00:00Z\n#EXTINF:", 1,
+        )
+        segments, _, _ = live.media_segments(source, media.hls_rows(playlist))
+        with tempfile.TemporaryDirectory() as temp, patch.object(live, "fetch", self.fake_fetch):
+            track = live.Track(Path(temp) / "track-0")
+            track.collect(segments[:1], lambda: False)
+            live.verify_track_continuity(track, segments[2:])
+            with self.assertRaisesRegex(ValueError, "saved timeline"):
+                live.verify_track_continuity(track, [{**segments[2], "programTime": None}])
 
     def test_live_alternate_audio_uses_program_timestamps(self):
         (self.root / "live.m3u8").write_text(
@@ -183,6 +232,8 @@ from yt_dlp.networking.exceptions import HTTPError
 root = Path(sys.argv.pop(1))
 if "--fragment-retries" in sys.argv:
     sys.argv[sys.argv.index("--fragment-retries") + 1] = "0"
+if (root / "drop-fragment").exists() and "--concurrent-fragments" in sys.argv:
+    sys.argv[sys.argv.index("--concurrent-fragments") + 1] = "1"
 
 def fixture(self, request):
     url = request if isinstance(request, str) else request.url

@@ -39,5 +39,18 @@
       <ul id="jobs" class="jobs"></ul>
     </section>
   </main>
+  <dialog id="replace-source" aria-labelledby="replace-title">
+    <form>
+      <h2 id="replace-title">Continue live recording</h2>
+      <p class="muted">Paste a fresh URL for the original playlist.</p>
+      <label for="replacement-url">Playlist URL</label>
+      <input id="replacement-url" type="url" required autofocus>
+      <p class="feedback" role="status"></p>
+      <div class="job-actions">
+        <button type="submit">Resume recording</button>
+        <button type="button" class="secondary">Cancel</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -100,6 +100,34 @@ const statusLabels = {
 const rows = new Map();
 const runningActions = new Set();
 let refreshing = false;
+const replacementDialog = element("replace-source");
+const replacementForm = replacementDialog.querySelector("form");
+const replacementInput = element("replacement-url");
+const replacementFeedback = replacementDialog.querySelector(".feedback");
+const replacementSubmit = replacementDialog.querySelector("button[type=submit]");
+const replacementCancel = replacementDialog.querySelector("button[type=button]");
+let replacementJob;
+
+replacementCancel.addEventListener("click", () => replacementDialog.close());
+replacementDialog.addEventListener("cancel", event => {
+  if (replacementSubmit.disabled) event.preventDefault();
+});
+replacementForm.addEventListener("submit", async event => {
+  event.preventDefault();
+  replacementFeedback.textContent = "";
+  replacementSubmit.disabled = replacementCancel.disabled = true;
+  replacementSubmit.textContent = "Checking playlist…";
+  try {
+    await call("replace-live-source", {id: replacementJob, url: replacementInput.value.trim()});
+    replacementDialog.close();
+    void refresh();
+  } catch (error) {
+    replacementFeedback.textContent = error.message;
+  } finally {
+    replacementSubmit.disabled = replacementCancel.disabled = false;
+    replacementSubmit.textContent = "Resume recording";
+  }
+});
 
 function actionButton(job, action, label) {
   const button = document.createElement("button");
@@ -108,6 +136,13 @@ function actionButton(job, action, label) {
   button.textContent = label;
   button.disabled = runningActions.has(job.id);
   button.addEventListener("click", async () => {
+    if (action === "replace-live-source") {
+      replacementJob = job.id;
+      replacementForm.reset();
+      replacementFeedback.textContent = "";
+      replacementDialog.showModal();
+      return;
+    }
     runningActions.add(job.id);
     for (const control of button.parentElement.querySelectorAll("button")) control.disabled = true;
     element("job-error").textContent = "";
@@ -164,7 +199,9 @@ function renderJob(job) {
     if (job.status === "downloading") actions.push(["pause", "Pause"]);
     if (["interrupted", "failed"].includes(job.status)) {
       actions.push(["resume", "Resume"]);
-      if (job.kind === "live") actions.push(["finalize", "Save recording"]);
+      if (job.kind === "live") {
+        actions.push(["replace-live-source", "Use new link"], ["finalize", "Save recording"]);
+      }
     }
     refs.actions.replaceChildren(...actions.map(([action, label]) => actionButton(job, action, label)));
     refs.actions.hidden = !actions.length;
