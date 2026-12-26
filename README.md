@@ -7,11 +7,29 @@ GetVideo is a browser extension with a local download helper. It can detect medi
 | HLS on demand (`.m3u8`) | Select an available quality, audio track, and subtitle track. Pause and resume using partial data on disk. |
 | DASH on demand (`.mpd`) | Select video and audio representations, then save them together without re-encoding. Pause and resume using partial data on disk. |
 | Live HLS (`.m3u8`) | Record complete segments while the playlist advances. Stop and save a playable file, or resume an interrupted recording and recover segments still in the source's playlist. |
-| Direct video (MP4 or WebM) | Download the original file. Resume when the source supports HTTP range requests. |
+| Direct video (MP4 or WebM) | Download at the original resolution and select from embedded audio or subtitle tracks when present. Resume when the source supports HTTP range requests. |
 
 ## Setup
 
 Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run the setup command from a shell where all three media commands are on your PATH.
+
+### Automated test launch
+
+On Linux, run the command for your Brave edition from the GetVideo project directory. It opens a fresh profile with GetVideo loaded for that session.
+
+```sh
+python3 install.py --browser brave --launch
+python3 install.py --browser brave-origin --launch
+```
+
+For Firefox, install Mozilla's [web-ext tool](https://extensionworkshop.com/documentation/develop/getting-started-with-web-ext/) once. Then launch Firefox with GetVideo loaded.
+
+```sh
+npm install --global web-ext
+python3 install.py --browser firefox --launch
+```
+
+Use the manual setup below to add GetVideo to an everyday browser profile.
 
 ### Chrome, Edge, and other Chromium browsers
 
@@ -22,7 +40,7 @@ Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run
    python3 install.py YOUR_EXTENSION_ID --browser chrome
    ```
 
-   On Linux, use `chromium`, `edge`, `brave`, or `brave-origin` if appropriate. On macOS, use `chromium`, `edge`, or `brave` as needed. The helper runs from this checkout. Rerun setup if you move the checkout or the browser assigns a new extension ID.
+   On Linux, use `chromium`, `edge`, `brave`, or `brave-origin` if appropriate. For GetVideo installed in the Codex browser on Linux, use `--browser codex` with that installed copy's extension ID. On macOS, use `chromium`, `edge`, or `brave` as needed. The helper runs from this checkout. Rerun setup if you move the checkout or the browser assigns a new extension ID.
 
 ### Firefox
 
@@ -36,9 +54,11 @@ Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run
 
 ### Use GetVideo
 
-Enable stream detection in the toolbar popup, then play or reload a video. When you reopen the popup, each detected stream has its own card with source details, track options, and a download or live recording button. Select **Expand view** to see that tab's streams on a full browser page. To paste a URL, select **Open dashboard** and then **Inspect source**.
+Select **Enable detection** in the toolbar popup to grant site access. GetVideo watches for media requests in the background. With the popup or expanded view open, GetVideo also checks the tab's video players and recent playlist requests every two seconds. Each stream card shows the resolution, audio, and subtitle options it found. Filename hints appear before the desktop helper verifies the tracks. Likely master playlists and DASH manifests appear first. If an HLS master contains other detected playlists, select **Show related playlists** to open those individually. Select **Expand view** to see the streams in a full browser page, or **Open dashboard** to inspect a media URL by hand.
 
-An HLS master playlist or DASH manifest can offer several resolutions, languages, and subtitles. GetVideo also checks the actual resolution of a single HLS rendition or direct file, and shows separate audio and subtitle controls when tracks can be selected. GetVideo saves selected on-demand subtitles beside the video.
+Reopening the popup can reuse track details verified in the past 30 seconds for that tab and URL. GetVideo checks the source again when you start a download.
+
+GetVideo shows detected choices on each stream card. For adaptive streams it preselects the highest reported resolution and remembers the last audio language you explicitly picked. If that language is unavailable, it uses the source's default audio. Changing resolution updates the compatible audio and subtitle options. Adaptive subtitles start at **None** and selected on-demand subtitles are saved beside the video. Direct files keep embedded tracks by default. Choosing an embedded track keeps it inside the downloaded video at its original quality.
 
 The browser requests optional site access for automatic detection. Detected links are kept in browser session storage. The helper downloads media directly using the selected URL. It does not import browser cookies or authorization headers. Use media URLs the helper can access directly.
 
@@ -54,6 +74,6 @@ When separate video and audio streams need packaging, GetVideo tries MP4 with FF
 
 ## Verification
 
-Run the offline checks with `python3 -m unittest discover -s tests -v`. They exercise native messaging, the installer, live link replacement, HLS gap recovery, and FFmpeg packaging of generated silent media.
+Run `python3 -m unittest discover -s tests -v` to check the native helper, including downloads and FFmpeg packaging of generated media. Run `node tests/extension.test.mjs` to check how the extension detects sources and updates the track picker.
 
 The browser extension uses Chromium's [native messaging interface](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging). Media processing runs through the helper, `yt-dlp`, and FFmpeg.

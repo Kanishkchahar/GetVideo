@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import shutil
 import struct
 import subprocess
@@ -17,6 +18,7 @@ sys.path.insert(0, str(PROJECT / "native"))
 
 import live
 import media
+import host
 
 
 class FixtureResponse(io.BytesIO):
@@ -29,6 +31,30 @@ class FixtureResponse(io.BytesIO):
 
 
 class NativeChecks(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Brave Origin launch is configured for Linux")
+    def test_brave_launch_registers_the_extension_in_its_temporary_profile(self):
+        with tempfile.TemporaryDirectory() as temp:
+            brave = Path(temp) / "brave-origin"
+            brave.write_text("""#!/usr/bin/env python3
+import json
+import sys
+from pathlib import Path
+
+profile = Path(next(arg.split("=", 1)[1] for arg in sys.argv if arg.startswith("--user-data-dir=")))
+registration = json.loads((profile / "NativeMessagingHosts/net.getvideo.helper.json").read_text())
+assert sys.argv[-1] == "about:blank"
+assert registration["allowed_origins"][0].startswith("chrome-extension://")
+assert any(arg.startswith("--load-extension=") for arg in sys.argv)
+assert Path(registration["path"]).is_file()
+""")
+            brave.chmod(0o700)
+            result = subprocess.run([
+                sys.executable, str(PROJECT / "install.py"), "--browser", "brave-origin", "--launch",
+            ], env={**os.environ, "PATH": temp + os.pathsep + os.environ["PATH"]},
+                check=True, capture_output=True, text=True)
+            manifest = Path(result.stdout.strip().removeprefix("Registered GetVideo in "))
+            self.assertFalse(manifest.parent.parent.exists())
+
     def test_installer_and_native_message(self):
         with tempfile.TemporaryDirectory() as temp:
             config = Path(temp)
@@ -43,6 +69,14 @@ class NativeChecks(unittest.TestCase):
             length, = struct.unpack("=I", result.stdout[:4])
             self.assertEqual(len(result.stdout[4:]), length)
             self.assertTrue(json.loads(result.stdout[4:])["ok"])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Codex host path is configured for Linux")
+    def test_codex_installer_registers_the_installed_extension(self):
+        with tempfile.TemporaryDirectory() as temp:
+            subprocess.run([sys.executable, str(PROJECT / "install.py"), "a" * 32, "--browser", "codex",
+                            "--config-root", temp], check=True, capture_output=True)
+            path = Path(temp) / "Codex/NativeMessagingHosts/net.getvideo.helper.json"
+            self.assertEqual(json.loads(path.read_text())["allowed_origins"], ["chrome-extension://" + "a" * 32 + "/"])
 
     def test_firefox_installer_uses_addon_id_from_manifest(self):
         manifest = json.loads((PROJECT / "extension/manifest.json").read_text())
@@ -83,6 +117,43 @@ class NativeChecks(unittest.TestCase):
                          [("hls", 3840, 2160)])
         self.assertEqual(plan["embeddedAudio"], ["eng"])
         self.assertEqual(plan["duration"], 4)
+
+    def test_extensionless_manifest_is_recognized_by_contents(self):
+        url = "https://example.test/cdn?token=fixture"
+        for body, kind in [
+            (b"#EXTM3U\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n", "hls"),
+            (b'<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"></MPD>', "dash"),
+        ]:
+            with (
+                self.subTest(kind=kind),
+                patch.object(media, "fetch", return_value=FixtureResponse(url, body, "application/octet-stream")),
+                patch.object(media.subprocess, "run", return_value=subprocess.CompletedProcess(
+                    [], 0, '{"formats":[{"format_id":"fixture"}]}', "",
+                )),
+            ):
+                self.assertEqual(media.inspect(url, probe_tracks=False)["kind"], kind)
+
+    def test_live_resolutions_are_ranked_without_changing_playlist_ids(self):
+        url = "https://example.test/live/master"
+        playlist = b"""#EXTM3U
+#EXT-X-STREAM-INF:BANDWIDTH=100000,RESOLUTION=640x360
+low.m3u8
+#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1920x1080
+high.m3u8
+"""
+        child = b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.ts\n"
+
+        def fetch(source):
+            return FixtureResponse(source, playlist if source == url else child, "application/mpegurl")
+
+        with patch.object(media, "fetch", side_effect=fetch), patch.object(live, "fetch", side_effect=fetch):
+            plan = media.inspect(url)
+            self.assertEqual([(video["id"], video["height"]) for video in plan["video"]],
+                             [("1", 1080), ("0", 360)])
+            self.assertEqual(plan["related"], [
+                "https://example.test/live/low.m3u8", "https://example.test/live/high.m3u8",
+            ])
+            self.assertEqual(live.track_urls({"url": url, "video": plan["video"][0]["id"]}), [plan["related"][1]])
 
     def test_parse_byte_ranges_and_gaps(self):
         playlist = """#EXTM3U
@@ -151,6 +222,31 @@ class MediaChecks(unittest.TestCase):
         result = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
                                  "-of", "json", str(file)], check=True, capture_output=True)
         return {item["codec_type"] for item in json.loads(result.stdout)["streams"]}
+
+    def test_direct_file_preserves_selected_embedded_tracks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = Path(temp) / "source.mp4"
+            captions = source.with_suffix(".srt")
+            captions.write_text("1\n00:00:00,000 --> 00:00:01,000\nTest caption\n")
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-v", "error",
+                "-f", "lavfi", "-i", "color=s=160x90:r=12",
+                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono",
+                "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-i", str(captions),
+                "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:s", "-map", "3:s",
+                "-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=spa",
+                "-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=spa",
+                "-c:v", "libx264", "-c:a", "aac", "-c:s", "mov_text", "-t", "2", str(source),
+            ], check=True, capture_output=True)
+            self.assertEqual(media.select_direct_tracks({"kind": "direct"}, source), source)
+            selected = media.select_direct_tracks({"kind": "direct", "audio": "1", "subtitle": "0"}, source)
+            results = subprocess.run([
+                "ffprobe", "-v", "error", "-show_entries", "stream=codec_type:stream_tags=language",
+                "-of", "json", str(selected),
+            ], check=True, capture_output=True)
+            tracks = json.loads(results.stdout)["streams"]
+            self.assertEqual([(track["codec_type"], track["tags"]["language"]) for track in tracks],
+                             [("video", "und"), ("audio", "spa"), ("subtitle", "eng")])
 
     def test_live_recovery_preserves_segments_and_reports_gap(self):
         source = "https://fixtures.example.test/hls/index.m3u8"
@@ -357,6 +453,7 @@ yt_dlp.main()
             self.assertEqual((high["height"], high["fps"], low["height"]), (180, 12, 90))
             self.assertEqual(high["audioGroup"], "main")
             self.assertIsNone(low["subtitleGroup"])
+            self.assertIn("https://fixtures.example.test/multitrack/high.m3u8", plan["related"])
             audio = next(track for track in plan["audio"] if track["language"] == "es")
             subtitle, = plan["subtitles"]
             self.assertEqual((subtitle["language"], subtitle["label"], subtitle["group"]),
@@ -367,6 +464,19 @@ yt_dlp.main()
                                     "-of", "json", str(result)], check=True, capture_output=True)
             self.assertEqual(json.loads(probe.stdout)["streams"], [{"height": 180}, {"sample_rate": "44100"}])
             self.assertIn("Test caption", (Path(temp) / "media.en.vtt").read_text())
+
+            with (
+                patch.object(host, "ROOT", Path(temp)),
+                patch.object(host, "dependencies", return_value=[]),
+                patch.object(host, "start_worker"),
+            ):
+                with self.assertRaisesRegex(ValueError, "unavailable at this resolution"):
+                    host.handle({"action": "start", "url": source, "video": low["id"], "subtitle": subtitle["id"]})
+                job = host.handle({"action": "start", "url": source, "video": high["id"],
+                                   "audio": audio["id"], "subtitle": subtitle["id"]})
+                options = json.loads((Path(temp) / "jobs" / job["id"] / "job.json").read_text())
+                self.assertEqual([options[key] for key in ("video", "audio", "subtitle")],
+                                 [high["id"], audio["id"], subtitle["id"]])
 
 
 if __name__ == "__main__":

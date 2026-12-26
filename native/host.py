@@ -11,9 +11,10 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
+from urllib.error import HTTPError
 
 from live import atomic_json, live_download, replace_live_source
-from media import SUBTITLE_FORMATS, describe_error, http_url, inspect, vod_download
+from media import SUBTITLE_FORMATS, add_probe_metadata, describe_error, http_url, inspect, select_direct_tracks, vod_download
 
 ROOT = Path(os.environ.get("GETVIDEO_STATE", Path.home() / ".local/share/getvideo")).resolve()
 OUTPUT = Path(os.environ.get("GETVIDEO_OUTPUT", Path.home() / "Downloads/GetVideo")).resolve()
@@ -92,7 +93,7 @@ def publish_media(job, directory, result):
     OUTPUT.mkdir(parents=True, exist_ok=True)
     destination = OUTPUT / (name + result.suffix)
     subtitle_saved = False
-    if job.get("subtitle"):
+    if job.get("subtitle") and job["kind"] != "direct":
         for candidate in directory.glob("media.*"):
             if candidate.suffix.removeprefix(".") in SUBTITLE_FORMATS:
                 publish(candidate, OUTPUT / (name + candidate.name.removeprefix("media")))
@@ -118,8 +119,10 @@ def work(identifier, mode):
             update(status="downloading")
             result = vod_download(job, directory, update)
         update(status="finalizing")
+        if job["kind"] == "direct":
+            result = select_direct_tracks(job, result)
         destination, subtitle_saved = publish_media(job, directory, result)
-        if job.get("subtitle") and not subtitle_saved:
+        if job.get("subtitle") and job["kind"] != "direct" and not subtitle_saved:
             update(detail="The video was saved, but the requested subtitle could not be downloaded.")
         update(status="complete", progress="100%", output=str(destination))
     except Exception as error:
@@ -158,6 +161,8 @@ def handle(message):
             raise ValueError("Install " + ", ".join(missing) + " to download media.")
         job = {"url": http_url(message["url"])}
         plan = inspect(job["url"], probe_tracks=False)
+        if plan["kind"] == "direct" and (message.get("audio") or message.get("subtitle")):
+            add_probe_metadata(plan, job["url"])
         job["title"] = str(message.get("title") or plan["title"])[:160]
         job["kind"] = plan["kind"]
         selected = {}
@@ -172,15 +177,17 @@ def handle(message):
         video = selected.get("video", {})
         for field, category in (("audio", "audio"), ("subtitle", "subtitles")):
             group_field = field + "Group"
-            if group_field not in video:
-                continue
-            compatible = [item for item in plan[category]
-                          if video[group_field] and item.get("group") == video[group_field]]
+            compatible = plan[category]
+            if group_field in video:
+                compatible = [item for item in compatible
+                              if video[group_field] and item.get("group") == video[group_field]]
             if field in selected and selected[field] not in compatible:
                 raise ValueError("The selected track is unavailable at this resolution.")
-            if field == "audio" and field not in selected and compatible and not video.get("audio"):
+            if field == "audio" and video and field not in selected and compatible and not video.get("audio"):
                 default = next((item for item in compatible if item.get("default")), compatible[0])
                 job[field] = default["id"]
+        if plan["kind"] == "hls" and "audioGroup" in video and not job.get("audio"):
+            job["exact_video"] = True
         directory = ROOT / "jobs" / uuid.uuid4().hex
         directory.mkdir(parents=True, mode=0o700)
         atomic_json(directory / "job.json", job)
@@ -233,6 +240,8 @@ def native_message():
         result = {"ok": True, "data": handle(request)}
     except Exception as error:
         result = {"ok": False, "error": describe_error(error)}
+        if isinstance(error, HTTPError):
+            result["httpStatus"] = error.code
     payload = json.dumps(result).encode("utf-8")
     if len(payload) > 1024 * 1024:
         payload = b'{"ok":false,"error":"Native response exceeds the browser message limit."}'

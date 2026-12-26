@@ -42,8 +42,8 @@ def fetch(url, byte_range=None):
     return response
 
 
-def read_manifest(response):
-    data = response.read(MAX_MANIFEST + 1)
+def read_manifest(response, prefix=b""):
+    data = prefix + response.read(MAX_MANIFEST + 1 - len(prefix))
     if len(data) > MAX_MANIFEST:
         raise ValueError("The manifest exceeds the supported size.")
     return response.url, data.decode("utf-8-sig")
@@ -87,30 +87,42 @@ def inspect(url, *, probe_tracks=True):
         path = urlsplit(response.url).path.lower()
         mime = response.headers.get_content_type()
         hls = path.endswith(".m3u8") or mime in {
-            "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl",
+            "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/mpegurl",
+            "audio/mpegurl", "audio/x-mpegurl", "audio/vnd.apple.mpegurl",
         }
         dash = path.endswith(".mpd") or mime == "application/dash+xml"
         length = response.headers.get("Content-Length", "")
+        prefix = b""
+        if not (hls or dash) and mime in {"application/octet-stream", "text/plain", "application/xml", "text/xml"}:
+            prefix = response.read(2048)
+            start = prefix.removeprefix(b"\xef\xbb\xbf").lstrip()
+            hls = start.startswith(b"#EXTM3U")
+            dash = bool(re.match(rb"(?:<\?xml[^>]*\?>\s*)?<(?:[\w.-]+:)?MPD(?:\s|>)", start))
         if hls or dash:
-            base, body = read_manifest(response)
+            base, body = read_manifest(response, prefix)
     variants, renditions = [], []
     duration = None
     if hls:
         rows = hls_rows(body)
         variants, renditions = hls_variants(base, rows)
+        related = list(dict.fromkeys(item["url"] for item in [*variants, *renditions]))
         target = variants[0]["url"] if variants else None
         if target:
             with fetch(target) as response:
                 _, media = read_manifest(response)
             rows = hls_rows(media)
         if "#EXT-X-ENDLIST" not in rows:
-            plan = {
-                "kind": "live", "title": "Live HLS", "mediaPlaylist": not variants,
-                "video": [format_choice({
+            video = [
+                format_choice({
                     "format_id": str(index), "resolution": variant.get("RESOLUTION"),
-                    "fps": variant.get("FRAME-RATE"),
+                    "fps": variant.get("FRAME-RATE"), "vcodec": variant.get("CODECS", "").split(",")[0],
+                    "tbr": (number(variant.get("AVERAGE-BANDWIDTH") or variant.get("BANDWIDTH")) or 0) / 1000,
                 }, "Source quality") | {"audioGroup": variant.get("AUDIO")}
-                          for index, variant in enumerate(variants or [{}])],
+                for index, variant in enumerate(variants or [{}])
+            ]
+            plan = {
+                "kind": "live", "title": "Live HLS", "mediaPlaylist": not variants, "related": related,
+                "video": sorted(video, key=video_rank, reverse=True),
                 "audio": [rendition_choice(str(index), track)
                           for index, track in enumerate(renditions) if track.get("TYPE") == "AUDIO"],
                 "subtitles": [],
@@ -133,7 +145,7 @@ def inspect(url, *, probe_tracks=True):
         if any(node.tag.rsplit("}", 1)[-1] == "ContentProtection" for node in document.iter()):
             raise ValueError("GetVideo supports unencrypted streams.")
     else:
-        if not (mime.startswith(("video/", "audio/")) or path.endswith((".mp4", ".webm", ".m4v", ".mov"))):
+        if not (mime.startswith(("video/", "audio/")) or path.endswith((".mp4", ".webm", ".m4v", ".mov", ".ogv"))):
             raise ValueError("Use a direct HLS, DASH, MP4, or WebM media link.")
         plan = {
             "kind": "direct", "title": unquote(Path(urlsplit(url).path).stem) or "Video",
@@ -151,7 +163,6 @@ def inspect(url, *, probe_tracks=True):
     formats = [item for item in info.get("formats", []) if not item.get("has_drm")]
     video = [item for item in formats if item.get("vcodec") != "none"]
     audio = [item for item in formats if item.get("vcodec") == "none" and item.get("acodec") != "none"]
-    video.sort(key=lambda item: item.get("height") or 0, reverse=True)
     variant_urls = {variant["url"]: variant for variant in variants}
     track_urls = {(track["TYPE"], track["url"]): track for track in renditions if track.get("TYPE")}
     video_choices = []
@@ -161,11 +172,14 @@ def inspect(url, *, probe_tracks=True):
             variant = variant_urls[item["url"]]
             choice.update(audioGroup=variant.get("AUDIO"), subtitleGroup=variant.get("SUBTITLES"))
         video_choices.append(choice)
+    video_choices.sort(key=video_rank, reverse=True)
     audio_choices = []
     for item in audio:
         choice = format_choice(item, "Audio")
         if track := track_urls.get(("AUDIO", item.get("url"))):
-            choice.update(rendition_choice(item["format_id"], track))
+            matched = rendition_choice(item["format_id"], track)
+            matched["channels"] = matched["channels"] or choice["channels"]
+            choice.update(matched)
         audio_choices.append(choice)
     subtitle_choices = []
     for language, entries in info.get("subtitles", {}).items():
@@ -183,6 +197,8 @@ def inspect(url, *, probe_tracks=True):
         "duration": number(info.get("duration")) or duration,
         "video": video_choices, "audio": audio_choices, "subtitles": subtitle_choices,
     }
+    if hls:
+        plan["related"] = related
     return add_probe_metadata(plan, url, hls=True) if probe_tracks and plan["mediaPlaylist"] else plan
 
 
@@ -209,16 +225,22 @@ def format_choice(item, fallback):
         "id": item["format_id"], "label": item.get("format_note") or fallback,
         "width": width, "height": height, "fps": number(item.get("fps")),
         "codec": next((value for value in (item.get("vcodec"), item.get("acodec"))
-                       if value not in {None, "none", "unknown"}), None),
+                       if value and value not in {"none", "unknown"}), None),
         "language": item.get("language"), "bitrate": number(item.get("tbr") or item.get("abr")),
         "bytes": number(item.get("filesize") or item.get("filesize_approx")),
+        "channels": number(item.get("audio_channels")),
         "audio": item.get("acodec") not in {None, "none"},
     }
 
 
+def video_rank(choice):
+    return tuple(choice.get(field) or 0 for field in ("height", "width", "fps", "bitrate"))
+
+
 def rendition_choice(identifier, track):
     return {"id": identifier, "label": track.get("NAME"), "language": track.get("LANGUAGE"),
-            "group": track.get("GROUP-ID"), "default": track.get("DEFAULT") == "YES"}
+            "group": track.get("GROUP-ID"), "default": track.get("DEFAULT") == "YES",
+            "channels": number(track.get("CHANNELS", "").split("/")[0])}
 
 
 def add_probe_metadata(plan, url, *, hls=False):
@@ -227,7 +249,8 @@ def add_probe_metadata(plan, url, *, hls=False):
         probe = subprocess.run([
             "ffprobe", "-v", "error", "-rw_timeout", "5000000", "-protocol_whitelist", "http,https,tcp,tls",
             *hls_options,
-            "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate:stream_tags=language:format=duration",
+            "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,channels"
+            ":stream_tags=language,title:stream_disposition=default:format=duration",
             "-of", "json", url,
         ], capture_output=True, text=True, timeout=8)
         if probe.returncode:
@@ -248,7 +271,18 @@ def add_probe_metadata(plan, url, *, hls=False):
             if not details.get(name) and value:
                 details[name] = value
     for field, kind in (("embeddedAudio", "audio"), ("embeddedSubtitles", "subtitle")):
-        plan[field] = [stream.get("tags", {}).get("language") for stream in streams if stream.get("codec_type") == kind]
+        tracks = [stream for stream in streams if stream.get("codec_type") == kind]
+        plan[field] = [stream.get("tags", {}).get("language") for stream in tracks]
+        if plan["kind"] == "direct":
+            category = "audio" if kind == "audio" else "subtitles"
+            plan[category] = [{
+                "id": str(index),
+                "label": stream.get("tags", {}).get("title") or f"Track {index + 1}",
+                "language": stream.get("tags", {}).get("language"),
+                "codec": stream.get("codec_name"),
+                "channels": stream.get("channels"),
+                "default": bool(stream.get("disposition", {}).get("default")),
+            } for index, stream in enumerate(tracks)]
     if plan["kind"] != "live" and not plan.get("duration"):
         plan["duration"] = number(metadata.get("format", {}).get("duration"))
     return plan
@@ -256,7 +290,9 @@ def add_probe_metadata(plan, url, *, hls=False):
 
 def describe_error(error):
     if isinstance(error, HTTPError):
-        if error.code in {401, 403, 404, 410}:
+        if error.code in {401, 403}:
+            return f"The source denied the desktop helper’s request (HTTP {error.code})."
+        if error.code in {404, 410}:
             return f"Source returned HTTP {error.code}. Check whether the media link is still accessible."
         return f"Source returned HTTP {error.code}."
     if isinstance(error, URLError):
@@ -266,6 +302,23 @@ def describe_error(error):
     return re.sub(r"https?://[^\s'\"]+", "[media URL]", message)[-700:]
 
 
+def select_direct_tracks(job, source):
+    maps = ["-map", "0"]
+    for field, kind in (("audio", "a"), ("subtitle", "s")):
+        if field in job:
+            maps.extend(["-map", f"-0:{kind}", "-map", f"0:{kind}:{job[field]}"])
+    if len(maps) == 2:
+        return source
+    destination = source.with_name("selected" + source.suffix)
+    result = subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(source),
+        *maps, "-c", "copy", str(destination),
+    ], capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or "Could not save the selected tracks.")
+    return destination
+
+
 def vod_download(job, directory, update):
     selector = "bestvideo*+bestaudio/best"
     video, audio, subtitle = (job.get(key) for key in ("video", "audio", "subtitle"))
@@ -273,10 +326,10 @@ def vod_download(job, directory, update):
         selector = f"all[format_id={json.dumps(video)}]"
         if audio:
             selector += f"+all[format_id={json.dumps(audio)}]"
-        else:
+        elif not job.get("exact_video"):
             selector += "+bestaudio/" + selector
     options = []
-    if subtitle:
+    if subtitle and job.get("kind") != "direct":
         options = ["--write-subs", "--sub-langs", "^" + re.escape(subtitle) + "$",
                    "--sub-format", "/".join(SUBTITLE_FORMATS)]
     command = [

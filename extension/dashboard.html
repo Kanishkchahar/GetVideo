@@ -26,9 +26,9 @@
         <p id="format" class="muted"></p>
         <p id="source-details" class="source-details muted" hidden></p>
         <div class="track-row">
-          <label>Resolution<select id="video" name="video"></select></label>
-          <label>Audio language<select id="audio" name="audio"></select></label>
-          <label>Subtitles<select id="subtitle" name="subtitle"></select></label>
+          <fieldset class="track"><legend>Resolution</legend><select id="video" name="video" hidden></select><div class="choices"></div></fieldset>
+          <fieldset class="track"><legend>Audio language</legend><select id="audio" name="audio" hidden></select><div class="choices"></div></fieldset>
+          <fieldset class="track"><legend>Subtitles</legend><select id="subtitle" name="subtitle" hidden></select><div class="choices"></div></fieldset>
         </div>
         <div class="save-row">
           <label>Save as<input name="title" maxlength="160"></label>

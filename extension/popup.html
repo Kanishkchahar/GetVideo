@@ -11,13 +11,31 @@
   <header class="popup-header">
     <strong class="brand">GetVideo</strong>
     <nav aria-label="GetVideo tools">
-      <button id="detection" type="button" class="secondary" hidden>Enable stream detection</button>
       <a id="expand-view" target="_blank" hidden>Expand view</a>
-      <a href="dashboard.html" target="_blank">Downloads</a>
+      <a href="dashboard.html" target="_blank">Open dashboard</a>
     </nav>
   </header>
-  <p id="detection-status" class="muted" role="status">Checking this tab…</p>
-  <ul id="streams" class="streams" aria-label="Detected streams" hidden></ul>
+  <main class="popup-main">
+    <div class="section-heading detection-heading">
+      <h1>Detected streams</h1>
+      <button id="detection" type="button" class="secondary" hidden>Enable detection</button>
+    </div>
+    <p id="detection-status" class="muted" role="status">Checking this tab…</p>
+    <p id="player-details" class="source-details muted" hidden></p>
+    <p id="permission-feedback" class="feedback" role="status"></p>
+    <section id="helper-setup" aria-labelledby="helper-heading" hidden>
+      <h2 id="helper-heading">Desktop helper unavailable</h2>
+      <p id="helper-status" role="status"></p>
+      <details id="helper-install">
+        <summary>Setup commands</summary>
+        <p>Run the command for this browser from the GetVideo project folder.</p>
+        <pre id="helper-commands"></pre>
+      </details>
+      <button id="helper-retry" class="secondary" type="button">Check connection</button>
+    </section>
+    <ul id="streams" class="streams" aria-label="Detected streams" hidden></ul>
+    <button id="related" class="secondary" type="button" aria-controls="streams" aria-expanded="false" hidden></button>
+  </main>
   <template id="stream-card">
     <li class="stream-card">
       <div class="stream-heading">
@@ -26,14 +44,16 @@
         <small data-host></small>
         <p data-source-details class="source-details muted" hidden></p>
       </div>
+      <p data-playlist-hint class="source-details muted" hidden></p>
+      <p data-fetch-status class="stream-status muted" hidden></p>
       <p data-status class="stream-status muted" role="status"></p>
       <button data-retry class="secondary" type="button" hidden>Retry</button>
       <form hidden>
         <div class="stream-controls">
           <div class="track-row">
-            <label>Resolution<select name="video"></select><span data-resolution-value hidden></span></label>
-            <label>Audio<select name="audio"></select></label>
-            <label>Subtitles<select name="subtitle"></select></label>
+            <fieldset class="track"><legend>Resolution</legend><select name="video" hidden></select><div class="choices"></div></fieldset>
+            <fieldset class="track"><legend>Audio</legend><select name="audio" hidden></select><div class="choices"></div></fieldset>
+            <fieldset class="track"><legend>Subtitles</legend><select name="subtitle" hidden></select><div class="choices"></div></fieldset>
           </div>
           <details class="stream-name">
             <summary>Rename</summary>
@@ -42,6 +62,7 @@
           <button type="submit"></button>
         </div>
       </form>
+      <p data-download-status class="stream-status muted" role="status"></p>
     </li>
   </template>
 </body>

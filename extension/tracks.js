@@ -4,21 +4,42 @@ const labels = {live: "Live HLS", hls: "HLS on demand", dash: "DASH on demand", 
 const languages = new Intl.DisplayNames(undefined, {type: "language"});
 const numerals = new Intl.NumberFormat(undefined, {maximumFractionDigits: 1});
 
-export async function call(action, args = {}) {
+export class HelperConnectionError extends Error {}
+
+export class SourceAccessError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function call(action, args = {}, timeout) {
+  if (!extensionApi.runtime.sendNativeMessage) {
+    throw new HelperConnectionError("This browser does not expose native messaging to GetVideo.");
+  }
   let reply;
+  let timer;
   try {
-    reply = await extensionApi.runtime.sendNativeMessage("net.getvideo.helper", {action, ...args});
+    const request = extensionApi.runtime.sendNativeMessage("net.getvideo.helper", {action, ...args});
+    reply = await (timeout ? Promise.race([request, new Promise((_, reject) => {
+      const message = action === "status" ? "The desktop helper did not respond in time."
+        : "Reading stream details took too long. Try again.";
+      timer = setTimeout(() => reject(new Error(message)), timeout);
+    })]) : request);
   } catch (error) {
-    if (/host|connection/i.test(error.message)) {
-      throw new Error("Connect the desktop helper using the setup steps in the GetVideo README.");
+    if (/host|connection|native messaging|message port|receiving end/i.test(error.message)) {
+      throw new HelperConnectionError("Register the desktop helper for this browser using the GetVideo setup instructions.");
     }
     throw error;
+  } finally {
+    clearTimeout(timer);
   }
+  if ([401, 403].includes(reply?.httpStatus)) throw new SourceAccessError(reply.error, reply.httpStatus);
   if (!reply?.ok) throw new Error(reply?.error || "The desktop helper did not respond.");
   return reply.data;
 }
 
-function languageName(code) {
+export function languageName(code) {
   if (!code || code === "und") return "";
   // Media containers often use ISO 639-2 bibliographic codes.
   const aliases = {fre: "fr", ger: "de", chi: "zh", dut: "nl", cze: "cs", gre: "el",
@@ -54,8 +75,8 @@ function trackLabel(choice, kind) {
   const name = choice.label === "Audio" || !choice.label ? "" : choice.label;
   return [
     language, name && name.toLowerCase() !== language.toLowerCase() ? name : "",
-    kind === "subtitle" ? choice.ext?.toUpperCase() : codecName(choice.codec),
-    choice.channels, choice.default ? "Default" : "",
+    kind === "subtitle" && choice.ext ? choice.ext.toUpperCase() : codecName(choice.codec),
+    choice.channels && `${numerals.format(choice.channels)} ch`, choice.default ? "Default" : "",
   ].filter(Boolean).join(" · ") || "Language not listed";
 }
 
@@ -65,7 +86,7 @@ function byteSize(bytes) {
   return `${numerals.format(bytes / 1024)} KB`;
 }
 
-function timeLabel(seconds) {
+export function timeLabel(seconds) {
   const whole = Math.round(seconds);
   const minutes = Math.floor(whole / 60);
   const remainder = String(whole % 60).padStart(2, "0");
@@ -88,9 +109,52 @@ function options(select, items, label, placeholder = "") {
   select.disabled = !items.length;
 }
 
+function showChoices(select) {
+  const choices = select.nextElementSibling;
+  if (!choices) return;
+  choices.replaceChildren(...Array.from(select.options, option => {
+    if (select.disabled) {
+      const text = document.createElement("span");
+      text.className = "track-value";
+      text.textContent = option.text;
+      return text;
+    }
+    const label = document.createElement("label");
+    const radio = document.createElement("input");
+    const text = document.createElement("span");
+    radio.type = "radio";
+    radio.name = `${select.name}-choice`;
+    radio.value = option.value;
+    radio.checked = option.value === select.value;
+    text.textContent = option.text;
+    radio.addEventListener("change", () => {
+      select.value = radio.value;
+      select.dispatchEvent(new Event("change"));
+    });
+    label.append(radio, text);
+    return label;
+  }));
+}
+
+function directOptions(select, tracks, kind, fallback) {
+  const label = item => trackLabel(item, kind);
+  if (tracks.length > 1) options(select, tracks, label, "Keep all");
+  else options(select, [], null, tracks.length ? label(tracks[0]) : fallback);
+}
+
 function available(items, video, group) {
   if (!video || !(group in video)) return items;
   return items.filter(item => video[group] && item.group === video[group]);
+}
+
+function baseLanguage(code) {
+  const tag = code?.replaceAll("_", "-");
+  if (!tag || tag === "und") return "";
+  try {
+    return new Intl.Locale(tag).language;
+  } catch {
+    return "";
+  }
 }
 
 export function trackPicker(form, details = form.querySelector("#source-details")) {
@@ -98,21 +162,20 @@ export function trackPicker(form, details = form.querySelector("#source-details"
   const audio = form.querySelector('[name="audio"]');
   const subtitles = form.querySelector('[name="subtitle"]');
   const title = form.querySelector('[name="title"]');
+  const submit = form.querySelector('button[type="submit"]');
   const format = form.querySelector("#format");
-  const resolution = form.querySelector("[data-resolution-value]");
   let plan;
 
   function updateDetails() {
     const video = plan.video.find(item => item.id === quality.value);
     const audioTrack = plan.audio.find(item => item.id === audio.value);
-    const embeddedAudio = audio.disabled && embeddedLabel(plan.embeddedAudio, "");
-    const embeddedSubtitles = subtitles.disabled && embeddedLabel(plan.embeddedSubtitles, "");
     const pieces = [video?.width && video.height && `${video.width} × ${video.height}`,
+      video?.fps && `${numerals.format(video.fps)} fps`,
+      codecName(video?.codec),
+      video?.bitrate && `${numerals.format(video.bitrate)} kb/s`,
       plan.duration && timeLabel(plan.duration),
       video?.bytes && `${plan.kind === "direct" ? "" : "Video "}${byteSize(video.bytes)}`,
-      audioTrack?.bytes && `Audio ${byteSize(audioTrack.bytes)}`,
-      embeddedAudio && `Audio: ${embeddedAudio}`,
-      embeddedSubtitles && `Subtitles: ${embeddedSubtitles}`].filter(Boolean);
+      audioTrack?.bytes && `Audio ${byteSize(audioTrack.bytes)}`].filter(Boolean);
     details.textContent = pieces.join(" · ");
     details.hidden = !pieces.length;
   }
@@ -124,8 +187,8 @@ export function trackPicker(form, details = form.querySelector("#source-details"
     const audioChoices = available(plan.audio, video, "audioGroup");
     const subtitleChoices = available(plan.subtitles, video, "subtitleGroup");
     if (plan.kind === "direct") {
-      options(audio, [], null, embeddedLabel(plan.embeddedAudio, "No track information"));
-      options(subtitles, [], null, embeddedLabel(plan.embeddedSubtitles, "No selectable subtitles"));
+      directOptions(audio, plan.audio, "audio", plan.embeddedAudio ? "No audio detected" : "Audio details unavailable");
+      directOptions(subtitles, plan.subtitles, "subtitle", plan.embeddedSubtitles ? "No subtitles detected" : "Subtitle details unavailable");
     } else {
       const selectable = video?.audio ? [] : audioChoices;
       options(audio, selectable, item => trackLabel(item, "audio"),
@@ -134,35 +197,47 @@ export function trackPicker(form, details = form.querySelector("#source-details"
       options(subtitles, subtitleChoices, item => trackLabel(item, "subtitle"),
         subtitleChoices.length ? "None" : embeddedLabel(plan.embeddedSubtitles,
           plan.kind === "live" ? "Unavailable for live recording" : "No subtitles listed"));
+      const preferredLanguage = globalThis.localStorage?.getItem("preferredAudioLanguage");
       audio.value = selectable.some(item => item.id === previousAudio)
-        ? previousAudio : (selectable.find(item => item.default) ?? selectable[0])?.id ?? "";
+        ? previousAudio : (selectable.find(item => preferredLanguage && baseLanguage(item.language) === preferredLanguage)
+          ?? selectable.find(item => item.default) ?? selectable[0])?.id ?? "";
       if (subtitleChoices.some(item => item.id === previousSubtitle)) subtitles.value = previousSubtitle;
     }
-    if (resolution) {
-      audio.closest("label").hidden = audio.disabled;
-      subtitles.closest("label").hidden = subtitles.disabled;
-    }
+    showChoices(audio);
+    showChoices(subtitles);
     updateDetails();
   }
 
   quality.addEventListener("change", updateTracks);
-  audio.addEventListener("change", updateDetails);
+  audio.addEventListener("change", () => {
+    const language = baseLanguage(plan.audio.find(track => track.id === audio.value)?.language);
+    if (language) globalThis.localStorage?.setItem("preferredAudioLanguage", language);
+    updateDetails();
+  });
 
   return {
-    show(source) {
+    show(source, {keepTitle = false} = {}) {
       plan = source;
       if (format) format.textContent = labels[plan.kind];
-      options(quality, plan.video, resolution ? resolutionLabel : videoLabel, plan.video.length ? "" : "Original quality");
-      quality.disabled = plan.video.length < 2;
-      if (resolution) {
-        quality.hidden = quality.disabled;
-        resolution.hidden = !quality.disabled;
-        resolution.textContent = quality.selectedOptions[0]?.text ?? "Original quality";
+      const counts = new Map();
+      for (const item of plan.video) {
+        const label = resolutionLabel(item);
+        counts.set(label, (counts.get(label) ?? 0) + 1);
       }
+      const used = new Map();
+      options(quality, plan.video, item => {
+        const resolution = resolutionLabel(item);
+        const label = counts.get(resolution) > 1 ? videoLabel(item) : resolution;
+        const count = (used.get(label) ?? 0) + 1;
+        used.set(label, count);
+        return count === 1 ? label : `${label} · Option ${count}`;
+      }, plan.video.length ? "" : "Original quality");
+      quality.disabled = plan.video.length < 2;
+      showChoices(quality);
       audio.value = subtitles.value = "";
       updateTracks();
-      title.value = plan.title || "Video";
-      form.querySelector('button[type="submit"]').textContent = plan.kind === "live" ? "Start recording" : "Start download";
+      if (!keepTitle) title.value = plan.title || "Video";
+      if (!submit.disabled) submit.textContent = plan.kind === "live" ? "Start recording" : "Start download";
       form.hidden = false;
     },
     hide() {
