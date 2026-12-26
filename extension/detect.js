@@ -1,3 +1,4 @@
+const extensionApi = globalThis.browser ?? globalThis.chrome;
 const mediaPattern = /\.(m3u8|mpd|mp4|webm)(?:$|[?#])/i;
 const extensionKinds = {m3u8: "HLS", mpd: "DASH", mp4: "MP4", webm: "WebM"};
 const mimeKinds = {
@@ -15,7 +16,7 @@ function enqueue(change) {
   changes = changes.then(change).catch(error => console.warn("GetVideo", error.message));
 }
 
-chrome.webRequest.onHeadersReceived.addListener(details => {
+extensionApi.webRequest.onHeadersReceived.addListener(details => {
   if (details.tabId < 0 || details.method !== "GET" || details.statusCode >= 400) return;
   const type = details.responseHeaders?.find(header => header.name.toLowerCase() === "content-type");
   const extension = details.url.match(mediaPattern)?.[1].toLowerCase();
@@ -24,21 +25,21 @@ chrome.webRequest.onHeadersReceived.addListener(details => {
   if (!kind || (kind === "MP4" || kind === "WebM") && details.type !== "media") return;
   enqueue(async () => {
     const key = `tab:${details.tabId}`;
-    const entries = (await chrome.storage.session.get(key))[key] ?? [];
+    const entries = (await extensionApi.storage.session.get(key))[key] ?? [];
     if (entries.some(entry => entry.url === details.url)) return;
     entries.unshift({kind, url: details.url});
-    await chrome.storage.session.set({[key]: entries.slice(0, 20)});
-    await chrome.action.setBadgeText({tabId: details.tabId, text: String(Math.min(entries.length, 20))});
-    await chrome.action.setBadgeBackgroundColor({tabId: details.tabId, color: "#15624a"});
+    await extensionApi.storage.session.set({[key]: entries.slice(0, 20)});
+    await extensionApi.action.setBadgeText({tabId: details.tabId, text: String(Math.min(entries.length, 20))});
+    await extensionApi.action.setBadgeBackgroundColor({tabId: details.tabId, color: "#15624a"});
   });
 }, {urls: ["http://*/*", "https://*/*"]}, ["responseHeaders"]);
 
-chrome.tabs.onUpdated.addListener((tabId, change) => {
+extensionApi.tabs.onUpdated.addListener((tabId, change) => {
   if (change.status === "loading") {
     enqueue(async () => {
-      await chrome.storage.session.remove(`tab:${tabId}`);
-      await chrome.action.setBadgeText({tabId, text: ""});
+      await extensionApi.storage.session.remove(`tab:${tabId}`);
+      await extensionApi.action.setBadgeText({tabId, text: ""});
     });
   }
 });
-chrome.tabs.onRemoved.addListener(tabId => enqueue(() => chrome.storage.session.remove(`tab:${tabId}`)));
+extensionApi.tabs.onRemoved.addListener(tabId => enqueue(() => extensionApi.storage.session.remove(`tab:${tabId}`)));

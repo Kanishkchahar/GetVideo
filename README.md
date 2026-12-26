@@ -11,16 +11,32 @@ GetVideo is a browser extension with a local download helper. It can detect medi
 
 ## Setup
 
-1. Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run the setup command from a shell where all three media commands are on your PATH.
-2. Open your browser's extensions page, enable **Developer mode**, and choose **Load unpacked**. Select the `extension` directory inside GetVideo.
-3. Copy GetVideo's extension ID. Run this command from the GetVideo project directory.
+Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run the setup command from a shell where all three media commands are on your PATH.
+
+### Chrome, Edge, and other Chromium browsers
+
+1. Open your browser's extensions page, enable **Developer mode**, and choose **Load unpacked**. Select the `extension` directory inside GetVideo.
+2. Copy GetVideo's extension ID. Run this command from the GetVideo project directory.
 
    ```sh
    python3 install.py YOUR_EXTENSION_ID --browser chrome
    ```
 
    On Linux, use `chromium`, `edge`, `brave`, or `brave-origin` if appropriate. On macOS, use `chromium`, `edge`, or `brave` as needed. The helper runs from this checkout. Rerun setup if you move the checkout or the browser assigns a new extension ID.
-4. Open the GetVideo toolbar popup and select **Open dashboard**. Paste a media URL and select **Inspect source**. To detect media automatically, enable stream detection in the popup, play or reload the video, and select a detected stream from the popup.
+
+### Firefox
+
+1. Register the native helper from the GetVideo project directory.
+
+   ```sh
+   python3 install.py --browser firefox
+   ```
+
+2. In Firefox, open `about:debugging#/runtime/this-firefox`, choose **Load Temporary Add-on**, and select `extension/manifest.json`. Reload the temporary add-on each time you restart Firefox.
+
+### Use GetVideo
+
+Open the GetVideo toolbar popup and select **Open dashboard**. Paste a media URL and select **Inspect source**. To detect media automatically, enable stream detection in the popup, play or reload the video, and select a detected stream from the popup.
 
 The browser requests optional site access for automatic detection. Detected links are kept in browser session storage. The helper downloads media directly using the selected URL. It does not import browser cookies or authorization headers. Use media URLs the helper can access directly.
 

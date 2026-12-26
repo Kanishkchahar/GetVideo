@@ -1,5 +1,6 @@
+const extensionApi = globalThis.browser ?? globalThis.chrome;
 const permission = {origins: ["http://*/*", "https://*/*"]};
-const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
+const [tab] = await extensionApi.tabs.query({active: true, currentWindow: true});
 const key = `tab:${tab?.id}`;
 const button = document.querySelector("#detection");
 const status = document.querySelector("#detection-status");
@@ -8,8 +9,8 @@ const list = document.querySelector("#detected");
 let enabled;
 
 async function render() {
-  enabled = await chrome.permissions.contains(permission);
-  const entries = enabled ? (await chrome.storage.session.get(key))[key] ?? [] : [];
+  enabled = await extensionApi.permissions.contains(permission);
+  const entries = enabled ? (await extensionApi.storage.session.get(key))[key] ?? [] : [];
   button.textContent = enabled ? "Disable stream detection" : "Enable stream detection";
   status.textContent = enabled
     ? entries.length ? "Streams on this tab" : "Play a video to detect its media link."
@@ -29,15 +30,15 @@ async function render() {
 
 button.addEventListener("click", async () => {
   if (enabled) {
-    await chrome.permissions.remove(permission);
-    await chrome.storage.session.clear();
-    if (tab?.id != null) await chrome.action.setBadgeText({tabId: tab.id, text: ""});
+    await extensionApi.permissions.remove(permission);
+    await extensionApi.storage.session.clear();
+    if (tab?.id != null) await extensionApi.action.setBadgeText({tabId: tab.id, text: ""});
   } else {
-    await chrome.permissions.request(permission);
+    await extensionApi.permissions.request(permission);
   }
   await render();
 });
-chrome.storage.onChanged.addListener((changes, area) => {
+extensionApi.storage.onChanged.addListener((changes, area) => {
   if (area === "session" && key in changes) void render();
 });
 await render();

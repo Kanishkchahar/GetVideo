@@ -1,3 +1,4 @@
+const extensionApi = globalThis.browser ?? globalThis.chrome;
 const host = "net.getvideo.helper";
 const element = id => document.getElementById(id);
 const inspectForm = element("inspect");
@@ -12,7 +13,7 @@ let plan;
 async function call(action, args = {}) {
   let reply;
   try {
-    reply = await chrome.runtime.sendNativeMessage(host, {action, ...args});
+    reply = await extensionApi.runtime.sendNativeMessage(host, {action, ...args});
   } catch (error) {
     if (/host|connection/i.test(error.message)) {
       throw new Error("Connect the desktop helper using the setup steps in the GetVideo README.");

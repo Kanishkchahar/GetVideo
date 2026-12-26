@@ -3,9 +3,12 @@
   "name": "GetVideo",
   "version": "0.1.0",
   "description": "Download HLS and DASH video or record live HLS to disk.",
-  "minimum_chrome_version": "120",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {"id": "getvideo@kanishkchahar.github.io", "strict_min_version": "128.0"}
+  },
   "permissions": ["nativeMessaging", "storage", "webRequest"],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
-  "background": {"service_worker": "detect.js"},
+  "background": {"scripts": ["detect.js"], "service_worker": "detect.js"},
   "action": {"default_title": "GetVideo", "default_popup": "popup.html"}
 }

@@ -44,6 +44,17 @@ class NativeChecks(unittest.TestCase):
             self.assertEqual(len(result.stdout[4:]), length)
             self.assertTrue(json.loads(result.stdout[4:])["ok"])
 
+    def test_firefox_installer_uses_addon_id_from_manifest(self):
+        manifest = json.loads((PROJECT / "extension/manifest.json").read_text())
+        addon_id = manifest["browser_specific_settings"]["gecko"]["id"]
+        with tempfile.TemporaryDirectory() as temp:
+            subprocess.run([sys.executable, str(PROJECT / "install.py"), "--browser", "firefox",
+                            "--config-root", temp], check=True, capture_output=True)
+            registration = Path(temp) / "native-messaging-hosts/net.getvideo.helper.json"
+            host = json.loads(registration.read_text())
+            self.assertEqual(host["allowed_extensions"], [addon_id])
+            self.assertNotIn("allowed_origins", host)
+
     def test_encrypted_inputs_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "unencrypted"):
             media.hls_rows('#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="https://example.test/key"')
