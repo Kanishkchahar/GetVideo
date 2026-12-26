@@ -36,7 +36,9 @@ Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run
 
 ### Use GetVideo
 
-Open the GetVideo toolbar popup and select **Open dashboard**. Paste a media URL and select **Inspect source**. To detect media automatically, enable stream detection in the popup, play or reload the video, and select a detected stream from the popup.
+Enable stream detection in the toolbar popup, play or reload a video, then choose a detected stream. The popup shows the available resolution, audio language, and subtitle options, and can start the download directly. To paste a URL, select **Open dashboard** and then **Inspect source**. Both views show details such as duration and video size when the source provides them.
+
+One source may offer several choices through an HLS master playlist or a DASH manifest. A single HLS variant or direct video file has one source quality. The picker lists separate languages and subtitles when they are available. GetVideo saves selected on-demand subtitles beside the video.
 
 The browser requests optional site access for automatic detection. Detected links are kept in browser session storage. The helper downloads media directly using the selected URL. It does not import browser cookies or authorization headers. Use media URLs the helper can access directly.
 

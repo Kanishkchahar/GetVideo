@@ -8,11 +8,12 @@ import time
 from threading import Event, Thread
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
 MAX_MANIFEST = 8 * 1024 * 1024
+SUBTITLE_FORMATS = ("vtt", "srt", "ass", "ttml", "srv1", "srv2", "srv3", "json3", "lrc", "sami", "dfxp")
 YTDLP = ["yt-dlp", "--ignore-config", "--no-playlist", "--no-warnings",
          "--no-colors", "--socket-timeout", "12"]
 
@@ -89,8 +90,11 @@ def inspect(url):
             "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl",
         }
         dash = path.endswith(".mpd") or mime == "application/dash+xml"
+        length = response.headers.get("Content-Length", "")
         if hls or dash:
             base, body = read_manifest(response)
+    variants, renditions = [], []
+    duration = None
     if hls:
         rows = hls_rows(body)
         variants, renditions = hls_variants(base, rows)
@@ -102,20 +106,22 @@ def inspect(url):
         if "#EXT-X-ENDLIST" not in rows:
             return {
                 "kind": "live", "title": "Live HLS",
-                "video": [{
-                    "id": str(index), "label": variant.get("RESOLUTION") or
-                    f'{variant.get("BANDWIDTH", "?")} bps', "group": variant.get("AUDIO"),
-                } for index, variant in enumerate(variants or [{}])],
-                "audio": [{
-                    "id": str(index), "label": track.get("NAME") or track.get("LANGUAGE") or "Audio",
-                    "group": track.get("GROUP-ID"), "default": track.get("DEFAULT") == "YES",
-                } for index, track in enumerate(renditions) if track.get("TYPE") == "AUDIO"],
+                "video": [format_choice({
+                    "format_id": str(index), "resolution": variant.get("RESOLUTION"),
+                    "fps": variant.get("FRAME-RATE"),
+                }, "Source quality") | {"audioGroup": variant.get("AUDIO")}
+                          for index, variant in enumerate(variants or [{}])],
+                "audio": [rendition_choice(str(index), track)
+                          for index, track in enumerate(renditions) if track.get("TYPE") == "AUDIO"],
                 "subtitles": [],
             }
+        duration = sum(number(row.partition(":")[2].split(",")[0]) or 0
+                       for row in rows if row.startswith("#EXTINF:")) or None
         # Check each advertised media playlist before offering it to the downloader.
         with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(check_hls, dict.fromkeys(
                 item["url"] for item in [*variants, *renditions] if item["url"] != target
+                and (item.get("TYPE") != "SUBTITLES" or urlsplit(item["url"]).path.lower().endswith(".m3u8"))
             )))
     elif dash:
         document = ElementTree.fromstring(body)
@@ -125,8 +131,10 @@ def inspect(url):
             raise ValueError("Live DASH is outside the supported formats. Use live HLS.")
         if any(node.tag.rsplit("}", 1)[-1] == "ContentProtection" for node in document.iter()):
             raise ValueError("GetVideo supports unencrypted streams.")
-    elif not (mime.startswith(("video/", "audio/")) or path.endswith((".mp4", ".webm", ".m4v", ".mov"))):
-        raise ValueError("Use a direct HLS, DASH, MP4, or WebM media link.")
+    else:
+        if not (mime.startswith(("video/", "audio/")) or path.endswith((".mp4", ".webm", ".m4v", ".mov"))):
+            raise ValueError("Use a direct HLS, DASH, MP4, or WebM media link.")
+        return direct_plan(url, length)
     result = subprocess.run(
         [*YTDLP, "--dump-single-json", "--skip-download", "--", url],
         capture_output=True, text=True, timeout=75,
@@ -138,13 +146,35 @@ def inspect(url):
     video = [item for item in formats if item.get("vcodec") != "none"]
     audio = [item for item in formats if item.get("vcodec") == "none" and item.get("acodec") != "none"]
     video.sort(key=lambda item: item.get("height") or 0, reverse=True)
+    variant_urls = {variant["url"]: variant for variant in variants}
+    track_urls = {(track["TYPE"], track["url"]): track for track in renditions if track.get("TYPE")}
+    video_choices = []
+    for item in video:
+        choice = format_choice(item, "Source quality")
+        if item.get("url") in variant_urls:
+            variant = variant_urls[item["url"]]
+            choice.update(audioGroup=variant.get("AUDIO"), subtitleGroup=variant.get("SUBTITLES"))
+        video_choices.append(choice)
+    audio_choices = []
+    for item in audio:
+        choice = format_choice(item, "Audio")
+        if track := track_urls.get(("AUDIO", item.get("url"))):
+            choice.update(rendition_choice(item["format_id"], track))
+        audio_choices.append(choice)
+    subtitle_choices = []
+    for language, entries in info.get("subtitles", {}).items():
+        entry = next((candidate for ext in SUBTITLE_FORMATS for candidate in reversed(entries)
+                      if candidate.get("ext") == ext), None)
+        if entry:
+            track = track_urls.get(("SUBTITLES", entry.get("url")))
+            choice = rendition_choice(language, track) if track else {
+                "id": language, "language": language, "label": entry.get("name"),
+            }
+            subtitle_choices.append({**choice, "ext": entry["ext"]})
     return {
-        "kind": "hls" if hls else "dash" if dash else "direct",
-        "title": info.get("title") or "Video",
-        "video": [format_choice(item) for item in video],
-        "audio": [format_choice(item) for item in audio],
-        "subtitles": [{"id": key, "label": entries[0].get("name") or key}
-                      for key, entries in info.get("subtitles", {}).items() if entries],
+        "kind": "hls" if hls else "dash", "title": info.get("title") or "Video",
+        "duration": number(info.get("duration")) or duration,
+        "video": video_choices, "audio": audio_choices, "subtitles": subtitle_choices,
     }
 
 
@@ -154,13 +184,63 @@ def check_hls(url):
     hls_rows(body)
 
 
-def format_choice(item):
-    pieces = [item.get("resolution"), item.get("language"), item.get("format_note")]
+def number(value):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if 0 < value < float("inf") else None
+
+
+def format_choice(item, fallback):
+    resolution = item.get("resolution")
+    width, height = item.get("width"), item.get("height")
+    if match := re.fullmatch(r"(\d+)[xX](\d+)", resolution or ""):
+        width, height = map(int, match.groups())
     return {
-        "id": item["format_id"],
-        "label": " · ".join(dict.fromkeys(str(part) for part in pieces if part and part != "unknown"))
-        or item["format_id"],
+        "id": item["format_id"], "label": item.get("format_note") or fallback,
+        "width": width, "height": height, "fps": number(item.get("fps")),
+        "codec": next((value for value in (item.get("vcodec"), item.get("acodec"))
+                       if value not in {None, "none", "unknown"}), None),
+        "language": item.get("language"), "bitrate": number(item.get("tbr") or item.get("abr")),
+        "bytes": number(item.get("filesize") or item.get("filesize_approx")),
         "audio": item.get("acodec") not in {None, "none"},
+    }
+
+
+def rendition_choice(identifier, track):
+    return {"id": identifier, "label": track.get("NAME"), "language": track.get("LANGUAGE"),
+            "group": track.get("GROUP-ID"), "default": track.get("DEFAULT") == "YES"}
+
+
+def direct_plan(url, length):
+    metadata = {}
+    try:
+        probe = subprocess.run([
+            "ffprobe", "-v", "error", "-rw_timeout", "5000000", "-protocol_whitelist", "http,https,tcp,tls",
+            "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate:stream_tags=language:format=duration",
+            "-of", "json", url,
+        ], capture_output=True, text=True, timeout=8)
+        if not probe.returncode:
+            metadata = json.loads(probe.stdout)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    streams = metadata.get("streams", [])
+    video = next((stream for stream in streams if stream.get("codec_type") == "video"), {})
+    numerator, _, denominator = video.get("avg_frame_rate", "").partition("/")
+    rate = number(denominator)
+    choice = format_choice({
+        "format_id": "", "width": video.get("width"), "height": video.get("height"),
+        "fps": (number(numerator) or 0) / rate if rate else None, "vcodec": video.get("codec_name"),
+        "filesize": length,
+    }, "Original quality")
+    return {
+        "kind": "direct", "title": unquote(Path(urlsplit(url).path).stem) or "Video", "video": [choice],
+        "duration": number(metadata.get("format", {}).get("duration")), "audio": [], "subtitles": [],
+        "embeddedAudio": [stream.get("tags", {}).get("language") for stream in streams
+                          if stream.get("codec_type") == "audio"],
+        "embeddedSubtitles": [stream.get("tags", {}).get("language") for stream in streams
+                              if stream.get("codec_type") == "subtitle"],
     }
 
 
@@ -187,7 +267,8 @@ def vod_download(job, directory, update):
             selector += "+bestaudio/" + selector
     options = []
     if subtitle:
-        options = ["--write-subs", "--sub-langs", "^" + re.escape(subtitle) + "$"]
+        options = ["--write-subs", "--sub-langs", "^" + re.escape(subtitle) + "$",
+                   "--sub-format", "/".join(SUBTITLE_FORMATS)]
     command = [
         *YTDLP, "--continue", "--downloader", "native", "--hls-prefer-native",
         "--concurrent-fragments", "5", "--retries", "5", "--fragment-retries", "5",

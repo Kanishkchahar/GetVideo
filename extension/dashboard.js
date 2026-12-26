@@ -1,73 +1,24 @@
-const extensionApi = globalThis.browser ?? globalThis.chrome;
-const host = "net.getvideo.helper";
+import {call, trackPicker} from "./tracks.js";
+
 const element = id => document.getElementById(id);
 const inspectForm = element("inspect");
 const downloadForm = element("download");
 const feedback = element("feedback");
 const url = element("url");
-const quality = element("video");
-const audio = element("audio");
-const subtitles = element("subtitle");
-let plan;
+const picker = trackPicker(downloadForm);
 
-async function call(action, args = {}) {
-  let reply;
-  try {
-    reply = await extensionApi.runtime.sendNativeMessage(host, {action, ...args});
-  } catch (error) {
-    if (/host|connection/i.test(error.message)) {
-      throw new Error("Connect the desktop helper using the setup steps in the GetVideo README.");
-    }
-    throw error;
-  }
-  if (!reply?.ok) throw new Error(reply?.error || "The desktop helper did not respond.");
-  return reply.data;
-}
-
-function options(select, choices, placeholder) {
-  select.replaceChildren(
-    new Option(placeholder, ""),
-    ...choices.map(choice => new Option(choice.label, choice.id)),
-  );
-  select.disabled = !choices.length;
-}
-
-function showAudio() {
-  const selected = plan.video.find(item => item.id === quality.value) ?? plan.video[0];
-  const candidates = plan.kind === "live"
-    ? plan.audio.filter(item => selected?.group && item.group === selected.group)
-    : plan.audio;
-  options(audio, selected?.audio ? [] : candidates, selected?.audio ? "Included with video" : "Automatic");
-}
-
-function resetSource() {
-  plan = null;
-  downloadForm.hidden = true;
-}
-
-url.addEventListener("input", resetSource);
-quality.addEventListener("change", showAudio);
+url.addEventListener("input", () => picker.hide());
 inspectForm.addEventListener("submit", async event => {
   event.preventDefault();
   const source = url.value.trim();
   const button = inspectForm.querySelector("button");
-  resetSource();
+  picker.hide();
   feedback.textContent = "";
   button.disabled = true;
   button.textContent = "Inspecting…";
   try {
-    const inspected = await call("inspect", {url: source});
-    if (url.value.trim() !== source) return;
-    plan = inspected;
-    const labels = {live: "Live HLS", hls: "HLS on demand", dash: "DASH on demand", direct: "Direct download"};
-    element("format").textContent = labels[plan.kind];
-    const videoPlaceholder = plan.kind === "direct" ? "Original quality" : "Automatic";
-    options(quality, plan.kind === "direct" ? [] : plan.video, videoPlaceholder);
-    if (plan.kind !== "direct" && plan.video.length) quality.value = plan.video[0].id;
-    showAudio();
-    options(subtitles, plan.subtitles, "None");
-    element("start").textContent = plan.kind === "live" ? "Start recording" : "Start download";
-    downloadForm.hidden = false;
+    const plan = await call("inspect", {url: source});
+    if (url.value.trim() === source) picker.show(plan);
   } catch (error) {
     if (url.value.trim() === source) feedback.textContent = error.message;
   } finally {
@@ -78,13 +29,13 @@ inspectForm.addEventListener("submit", async event => {
 
 downloadForm.addEventListener("submit", async event => {
   event.preventDefault();
-  if (!plan) return;
+  if (downloadForm.hidden) return;
   const button = element("start");
   button.disabled = true;
   feedback.textContent = "";
   try {
-    await call("start", {url: url.value.trim(), video: quality.value, audio: audio.value, subtitle: subtitles.value});
-    resetSource();
+    await call("start", {url: url.value.trim(), ...picker.selection()});
+    picker.hide();
     url.value = "";
     void refresh();
   } catch (error) {

@@ -303,6 +303,48 @@ yt_dlp.main()
                     self.assertNotIn("index1.ts", requests.read_text().splitlines())
                 self.assertEqual(self.probe(output), {"video", "audio"} if kind == "dash" else {"video"})
 
+        rich = self.root / "multitrack"
+        rich.mkdir()
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "testsrc2=s=320x180:r=12", "-t", "4", "-c:v", "libx264", "-g", "12",
+                        "-f", "hls", "-hls_time", "1", "-hls_list_size", "0", "high.m3u8"],
+                       cwd=rich, check=True, capture_output=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                        "anullsrc=r=44100:cl=mono", "-t", "4", "-c:a", "aac", "-f", "hls",
+                        "-hls_time", "1", "-hls_list_size", "0", "spanish.m3u8"],
+                       cwd=rich, check=True, capture_output=True)
+        (rich / "captions.vtt").write_text("WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nTest caption\n")
+        (rich / "master.m3u8").write_text(
+            '#EXTM3U\n'
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="main",NAME="English",LANGUAGE="en",DEFAULT=YES,URI="../audio/index.m3u8"\n'
+            '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="main",NAME="Spanish",LANGUAGE="es",DEFAULT=NO,URI="spanish.m3u8"\n'
+            '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="captions",NAME="English captions",LANGUAGE="en",URI="captions.vtt"\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=60000,RESOLUTION=160x90,FRAME-RATE=12,CODECS="avc1.64000A,mp4a.40.2",AUDIO="main"\n'
+            '../hls/index.m3u8\n'
+            '#EXT-X-STREAM-INF:BANDWIDTH=120000,RESOLUTION=320x180,FRAME-RATE=12,CODECS="avc1.64000A,mp4a.40.2",AUDIO="main",SUBTITLES="captions"\n'
+            'high.m3u8\n',
+        )
+        source = "https://fixtures.example.test/multitrack/master.m3u8"
+        with (
+            tempfile.TemporaryDirectory() as temp, patch.object(media, "fetch", self.fake_fetch),
+            patch.object(media, "YTDLP", cli),
+        ):
+            plan = media.inspect(source)
+            high, low = plan["video"]
+            self.assertEqual((high["height"], high["fps"], low["height"]), (180, 12, 90))
+            self.assertEqual(high["audioGroup"], "main")
+            self.assertIsNone(low["subtitleGroup"])
+            audio = next(track for track in plan["audio"] if track["language"] == "es")
+            subtitle, = plan["subtitles"]
+            self.assertEqual((subtitle["language"], subtitle["label"], subtitle["group"]),
+                             ("en", "English captions", "captions"))
+            result = media.vod_download({"url": source, "video": high["id"], "audio": audio["id"],
+                                         "subtitle": subtitle["id"]}, Path(temp), lambda **_: None)
+            probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=height,sample_rate",
+                                    "-of", "json", str(result)], check=True, capture_output=True)
+            self.assertEqual(json.loads(probe.stdout)["streams"], [{"height": 180}, {"sample_rate": "44100"}])
+            self.assertIn("Test caption", (Path(temp) / "media.en.vtt").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

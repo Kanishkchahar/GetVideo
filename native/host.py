@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 
 from live import atomic_json, live_download, replace_live_source
-from media import describe_error, http_url, inspect, vod_download
+from media import SUBTITLE_FORMATS, describe_error, http_url, inspect, vod_download
 
 ROOT = Path(os.environ.get("GETVIDEO_STATE", Path.home() / ".local/share/getvideo")).resolve()
 OUTPUT = Path(os.environ.get("GETVIDEO_OUTPUT", Path.home() / "Downloads/GetVideo")).resolve()
@@ -91,13 +91,14 @@ def publish_media(job, directory, result):
     name = f"{name}-{directory.name[:10]}"
     OUTPUT.mkdir(parents=True, exist_ok=True)
     destination = OUTPUT / (name + result.suffix)
+    subtitle_saved = False
     if job.get("subtitle"):
         for candidate in directory.glob("media.*"):
-            if candidate.suffix in {".vtt", ".srt", ".ass", ".ttml", ".srv1", ".srv2", ".srv3",
-                                    ".json3", ".lrc", ".sami", ".dfxp"}:
+            if candidate.suffix.removeprefix(".") in SUBTITLE_FORMATS:
                 publish(candidate, OUTPUT / (name + candidate.name.removeprefix("media")))
+                subtitle_saved = True
     publish(result, destination)
-    return destination
+    return destination, subtitle_saved
 
 
 def work(identifier, mode):
@@ -117,7 +118,9 @@ def work(identifier, mode):
             update(status="downloading")
             result = vod_download(job, directory, update)
         update(status="finalizing")
-        destination = publish_media(job, directory, result)
+        destination, subtitle_saved = publish_media(job, directory, result)
+        if job.get("subtitle") and not subtitle_saved:
+            update(detail="The video was saved, but the requested subtitle could not be downloaded.")
         update(status="complete", progress="100%", output=str(destination))
     except Exception as error:
         if (directory / "pause").exists():
@@ -157,12 +160,27 @@ def handle(message):
         plan = inspect(job["url"])
         job["title"] = str(message.get("title") or plan["title"])[:160]
         job["kind"] = plan["kind"]
+        selected = {}
         for field, category in (("video", "video"), ("audio", "audio"), ("subtitle", "subtitles")):
             value = message.get(field)
             if value:
-                if value not in {item["id"] for item in plan[category]}:
+                choice = next((item for item in plan[category] if item["id"] == value), None)
+                if choice is None:
                     raise ValueError("Available tracks changed. Inspect the source again.")
+                selected[field] = choice
                 job[field] = value
+        video = selected.get("video", {})
+        for field, category in (("audio", "audio"), ("subtitle", "subtitles")):
+            group_field = field + "Group"
+            if group_field not in video:
+                continue
+            compatible = [item for item in plan[category]
+                          if video[group_field] and item.get("group") == video[group_field]]
+            if field in selected and selected[field] not in compatible:
+                raise ValueError("The selected track is unavailable at this resolution.")
+            if field == "audio" and field not in selected and compatible and not video.get("audio"):
+                default = next((item for item in compatible if item.get("default")), compatible[0])
+                job[field] = default["id"]
         directory = ROOT / "jobs" / uuid.uuid4().hex
         directory.mkdir(parents=True, mode=0o700)
         atomic_json(directory / "job.json", job)

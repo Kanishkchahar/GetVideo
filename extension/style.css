@@ -25,9 +25,11 @@ h1, h2, p { margin: 0; }
 h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.12; letter-spacing: -.05em; margin-bottom: 1.4rem; }
 h2 { font-size: 1.35rem; letter-spacing: -.025em; }
 label { display: grid; gap: .35rem; font-size: .9rem; font-weight: 650; }
-.url-row, .track-row { display: grid; gap: .65rem; }
+.url-row, .track-row, .save-row { display: grid; gap: .65rem; }
 .url-row { grid-template-columns: minmax(0, 1fr) auto; margin-top: .35rem; }
 .track-row { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: .65rem 0 1rem; }
+.save-row { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.source-details { font-size: .85rem; }
 input, select, button { font: inherit; border-radius: .55rem; min-height: 2.8rem; padding: .55rem .8rem; }
 input, select { border: 1px solid #c4d2cb; background: #fcfdfc; color: inherit; width: 100%; }
 button { cursor: pointer; border: 1px solid transparent; background: var(--accent); color: white; font-weight: 650; }
@@ -56,12 +58,22 @@ dialog {
 dialog::backdrop { background: #16241f80; }
 dialog label, dialog .job-actions { margin-top: 1rem; }
 progress { accent-color: var(--accent); width: 100%; }
-.popup { width: 340px; padding: 1rem; }
+.popup { width: 365px; padding: 1rem; }
 .popup p { padding-block: .75rem; font-size: .88rem; }
 .popup-header a { font-size: .84rem; }
-.detected { margin-top: .75rem; }
-.detected a { display: block; border-top: 1px solid var(--line); padding: .55rem 0; overflow-wrap: anywhere; }
+.detected { display: grid; gap: .5rem; margin-top: .75rem; max-height: 21rem; overflow: auto; padding: .2rem; }
+.stream-button {
+  width: 100%; display: grid; gap: .15rem; text-align: left; overflow-wrap: anywhere;
+  background: white; color: var(--accent); border: 1px solid var(--line);
+}
+.stream-button span { color: var(--muted); font-size: .78rem; font-weight: 500; }
+#picker-panel { margin-top: .7rem; }
+#popup-feedback:empty { display: none; }
+#popup-download { margin-top: .75rem; }
+#popup-download .source-details { padding-block: .2rem; }
+#popup-download .track-row { grid-template-columns: 1fr; }
+#popup-download button[type="submit"] { width: 100%; margin-top: .85rem; }
 @media (max-width: 560px) {
-  .url-row, .track-row { grid-template-columns: 1fr; }
+  .url-row, .track-row, .save-row { grid-template-columns: 1fr; }
   .section-heading { align-items: flex-start; flex-direction: column; gap: .2rem; }
 }

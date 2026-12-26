@@ -24,12 +24,16 @@
       <p id="feedback" class="feedback" role="status"></p>
       <form id="download" hidden>
         <p id="format" class="muted"></p>
+        <p id="source-details" class="source-details muted" hidden></p>
         <div class="track-row">
-          <label>Quality<select id="video"></select></label>
-          <label>Audio<select id="audio"></select></label>
-          <label>Subtitles<select id="subtitle"></select></label>
+          <label>Resolution<select id="video" name="video"></select></label>
+          <label>Audio language<select id="audio" name="audio"></select></label>
+          <label>Subtitles<select id="subtitle" name="subtitle"></select></label>
         </div>
-        <button id="start" type="submit"></button>
+        <div class="save-row">
+          <label>Save as<input name="title" maxlength="160"></label>
+          <button id="start" type="submit"></button>
+        </div>
       </form>
     </section>
     <section class="downloads">

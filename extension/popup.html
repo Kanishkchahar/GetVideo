@@ -15,5 +15,20 @@
   <p id="detection-status" class="muted" role="status"></p>
   <button id="detection" type="button">Enable stream detection</button>
   <ul id="detected" class="detected"></ul>
+  <section id="picker-panel" hidden>
+    <button id="back" type="button" class="secondary">Back to streams</button>
+    <p id="popup-feedback" class="muted" role="status"></p>
+    <form id="popup-download" hidden>
+      <strong id="format"></strong>
+      <p id="source-details" class="source-details muted" hidden></p>
+      <div class="track-row">
+        <label>Resolution<select name="video"></select></label>
+        <label>Audio language<select name="audio"></select></label>
+        <label>Subtitles<select name="subtitle"></select></label>
+      </div>
+      <label>Save as<input name="title" maxlength="160"></label>
+      <button type="submit"></button>
+    </form>
+  </section>
 </body>
 </html>
