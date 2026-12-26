@@ -1,0 +1,39 @@
+# GetVideo
+
+GetVideo is a browser extension with a local download helper. It can detect media in a tab or inspect a direct media URL.
+
+| Source | What you can do |
+| --- | --- |
+| HLS on demand (`.m3u8`) | Select an available quality, audio track, and subtitle track. Pause and resume using partial data on disk. |
+| DASH on demand (`.mpd`) | Select video and audio representations, then save them together without re-encoding. Pause and resume using partial data on disk. |
+| Live HLS (`.m3u8`) | Record complete segments while the playlist advances. Stop and save a playable file, or resume an interrupted recording and recover segments still in the source's playlist. |
+| Direct video (MP4 or WebM) | Download the original file. Resume when the source supports HTTP range requests. |
+
+## Setup
+
+1. Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run the setup command from a shell where all three media commands are on your PATH.
+2. Open your browser's extensions page, enable **Developer mode**, and choose **Load unpacked**. Select the `extension` directory inside GetVideo.
+3. Copy GetVideo's extension ID. Run this command from the GetVideo project directory.
+
+   ```sh
+   python3 install.py YOUR_EXTENSION_ID --browser chrome
+   ```
+
+   On Linux, use `chromium`, `edge`, `brave`, or `brave-origin` if appropriate. On macOS, use `chromium`, `edge`, or `brave` as needed. The helper runs from this checkout. Rerun setup if you move the checkout or the browser assigns a new extension ID.
+4. Open the GetVideo toolbar popup and select **Open dashboard**. Paste a media URL and select **Inspect source**. To detect media automatically, enable stream detection in the popup, play or reload the video, and select a detected stream from the popup.
+
+The browser requests optional site access for automatic detection. Detected links are kept in browser session storage. The helper downloads media directly using the selected URL. It does not import browser cookies or authorization headers. Use media URLs the helper can access directly.
+
+## Downloads and recovery
+
+Completed files go to `~/Downloads/GetVideo`. The helper keeps partial downloads and job metadata under `~/.local/share/getvideo/jobs`. A detached worker can continue writing to disk while the browser is closed. After a failed or interrupted on-demand job, choose **Resume** to continue using the same media URL and cached content. Expired source URLs must be inspected again as a new job. A server that no longer exposes the original content cannot repair the old cache.
+
+For live HLS, **Stop and save** packages complete segments already on disk. **Resume** tries the original playlists again. If the live window has moved forward, GetVideo counts missing segments by track and packages the available footage. If the source cannot be reached, **Save recording** packages the footage already cached. Recording uses complete media segments, including byte ranges and fragmented MP4 initialization segments. Low-latency partial segments may become available once the server publishes complete segments. When the playlists provide program timestamps, the helper uses them to align the start of separately recorded video and audio.
+
+When separate video and audio streams need packaging, GetVideo tries MP4 with FFmpeg and can use Matroska where appropriate. Available on-demand subtitles can be saved as a separate file. Live subtitle capture, live DASH, encrypted media, and player-only recording are outside this version's supported formats. Clear streams that require cookies, custom headers, or a continuously refreshed signed URL may require a different source URL.
+
+## Verification
+
+Run the offline checks with `python3 -m unittest discover -s tests -v`. They exercise native messaging, the installer, HLS gap recovery, and FFmpeg packaging of generated silent media.
+
+The browser extension uses Chromium's [native messaging interface](https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging). Media processing runs through the helper, `yt-dlp`, and FFmpeg.

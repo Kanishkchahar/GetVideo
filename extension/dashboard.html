@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GetVideo</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="dashboard.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap"><span class="brand">GetVideo</span><span id="helper" class="helper">Connecting to helper…</span></div>
+  </header>
+  <main class="wrap">
+    <section class="source">
+      <h1>Download video</h1>
+      <form id="inspect">
+        <label for="url">Media URL</label>
+        <div class="url-row">
+          <input id="url" type="url" placeholder="https://example.com/stream.m3u8" required>
+          <button type="submit">Inspect source</button>
+        </div>
+      </form>
+      <p id="feedback" class="feedback" role="status"></p>
+      <form id="download" hidden>
+        <p id="format" class="muted"></p>
+        <div class="track-row">
+          <label>Quality<select id="video"></select></label>
+          <label>Audio<select id="audio"></select></label>
+          <label>Subtitles<select id="subtitle"></select></label>
+        </div>
+        <button id="start" type="submit"></button>
+      </form>
+    </section>
+    <section class="downloads">
+      <div class="section-heading"><h2>Downloads</h2><small id="destination"></small></div>
+      <p id="empty" class="muted">Your downloads will appear here.</p>
+      <p id="job-error" class="feedback" role="status"></p>
+      <ul id="jobs" class="jobs"></ul>
+    </section>
+  </main>
+</body>
+</html>

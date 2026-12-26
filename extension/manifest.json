@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "GetVideo",
+  "version": "0.1.0",
+  "description": "Download HLS and DASH video or record live HLS to disk.",
+  "minimum_chrome_version": "120",
+  "permissions": ["nativeMessaging", "storage", "webRequest"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "detect.js"},
+  "action": {"default_title": "GetVideo", "default_popup": "popup.html"}
+}
