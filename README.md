@@ -38,7 +38,7 @@ Install Python 3.10 or newer, a current `yt-dlp`, and FFmpeg with `ffprobe`. Run
 
 Enable stream detection in the toolbar popup, then play or reload a video. When you reopen the popup, each detected stream has its own card with source details, track options, and a download or live recording button. Select **Expand view** to see that tab's streams on a full browser page. To paste a URL, select **Open dashboard** and then **Inspect source**.
 
-One source may offer several choices through an HLS master playlist or a DASH manifest. A single HLS variant or direct video file has one source quality. The picker lists separate languages and subtitles when they are available. GetVideo saves selected on-demand subtitles beside the video.
+An HLS master playlist or DASH manifest can offer several resolutions, languages, and subtitles. GetVideo also checks the actual resolution of a single HLS rendition or direct file, and shows separate audio and subtitle controls when tracks can be selected. GetVideo saves selected on-demand subtitles beside the video.
 
 The browser requests optional site access for automatic detection. Detected links are kept in browser session storage. The helper downloads media directly using the selected URL. It does not import browser cookies or authorization headers. Use media URLs the helper can access directly.
 

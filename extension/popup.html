@@ -10,10 +10,10 @@
 <body class="popup">
   <header class="popup-header">
     <strong class="brand">GetVideo</strong>
-    <nav aria-label="GetVideo views">
+    <nav aria-label="GetVideo tools">
       <button id="detection" type="button" class="secondary" hidden>Enable stream detection</button>
       <a id="expand-view" target="_blank" hidden>Expand view</a>
-      <a href="dashboard.html" target="_blank">Open dashboard</a>
+      <a href="dashboard.html" target="_blank">Downloads</a>
     </nav>
   </header>
   <p id="detection-status" class="muted" role="status">Checking this tab…</p>
@@ -24,24 +24,22 @@
         <strong data-name></strong>
         <span data-kind class="stream-kind"></span>
         <small data-host></small>
+        <p data-source-details class="source-details muted" hidden></p>
       </div>
       <p data-status class="stream-status muted" role="status"></p>
       <button data-retry class="secondary" type="button" hidden>Retry</button>
       <form hidden>
         <div class="stream-controls">
           <div class="track-row">
-            <label>Resolution<select name="video"></select></label>
-            <label>Audio language<select name="audio"></select></label>
+            <label>Resolution<select name="video"></select><span data-resolution-value hidden></span></label>
+            <label>Audio<select name="audio"></select></label>
             <label>Subtitles<select name="subtitle"></select></label>
           </div>
-          <button type="submit"></button>
-        </div>
-        <div class="stream-actions">
-          <p data-source-details class="source-details muted" hidden></p>
-          <details>
-            <summary>File name</summary>
+          <details class="stream-name">
+            <summary>Rename</summary>
             <label>Save as<input name="title" maxlength="160"></label>
           </details>
+          <button type="submit"></button>
         </div>
       </form>
     </li>

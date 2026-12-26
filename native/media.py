@@ -82,7 +82,7 @@ def hls_variants(base, rows):
     return variants, renditions
 
 
-def inspect(url):
+def inspect(url, *, probe_tracks=True):
     with fetch(url) as response:
         path = urlsplit(response.url).path.lower()
         mime = response.headers.get_content_type()
@@ -104,7 +104,7 @@ def inspect(url):
                 _, media = read_manifest(response)
             rows = hls_rows(media)
         if "#EXT-X-ENDLIST" not in rows:
-            return {
+            plan = {
                 "kind": "live", "title": "Live HLS", "mediaPlaylist": not variants,
                 "video": [format_choice({
                     "format_id": str(index), "resolution": variant.get("RESOLUTION"),
@@ -115,6 +115,7 @@ def inspect(url):
                           for index, track in enumerate(renditions) if track.get("TYPE") == "AUDIO"],
                 "subtitles": [],
             }
+            return add_probe_metadata(plan, url, hls=True) if probe_tracks and not variants else plan
         duration = sum(number(row.partition(":")[2].split(",")[0]) or 0
                        for row in rows if row.startswith("#EXTINF:")) or None
         # Check each advertised media playlist before offering it to the downloader.
@@ -134,7 +135,12 @@ def inspect(url):
     else:
         if not (mime.startswith(("video/", "audio/")) or path.endswith((".mp4", ".webm", ".m4v", ".mov"))):
             raise ValueError("Use a direct HLS, DASH, MP4, or WebM media link.")
-        return direct_plan(url, length)
+        plan = {
+            "kind": "direct", "title": unquote(Path(urlsplit(url).path).stem) or "Video",
+            "video": [format_choice({"format_id": "", "filesize": length}, "Original quality")],
+            "audio": [], "subtitles": [],
+        }
+        return add_probe_metadata(plan, url) if probe_tracks else plan
     result = subprocess.run(
         [*YTDLP, "--dump-single-json", "--skip-download", "--", url],
         capture_output=True, text=True, timeout=75,
@@ -171,12 +177,13 @@ def inspect(url):
                 "id": language, "language": language, "label": entry.get("name"),
             }
             subtitle_choices.append({**choice, "ext": entry["ext"]})
-    return {
+    plan = {
         "kind": "hls" if hls else "dash", "title": info.get("title") or "Video",
         "mediaPlaylist": hls and not variants,
         "duration": number(info.get("duration")) or duration,
         "video": video_choices, "audio": audio_choices, "subtitles": subtitle_choices,
     }
+    return add_probe_metadata(plan, url, hls=True) if probe_tracks and plan["mediaPlaylist"] else plan
 
 
 def check_hls(url):
@@ -214,35 +221,37 @@ def rendition_choice(identifier, track):
             "group": track.get("GROUP-ID"), "default": track.get("DEFAULT") == "YES"}
 
 
-def direct_plan(url, length):
-    metadata = {}
+def add_probe_metadata(plan, url, *, hls=False):
+    hls_options = ["-f", "hls", "-probesize", "1048576", "-analyzeduration", "1500000"] if hls else []
     try:
         probe = subprocess.run([
             "ffprobe", "-v", "error", "-rw_timeout", "5000000", "-protocol_whitelist", "http,https,tcp,tls",
+            *hls_options,
             "-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate:stream_tags=language:format=duration",
             "-of", "json", url,
         ], capture_output=True, text=True, timeout=8)
-        if not probe.returncode:
-            metadata = json.loads(probe.stdout)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        if probe.returncode:
+            return plan
+        metadata = json.loads(probe.stdout)
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return plan
     streams = metadata.get("streams", [])
     video = next((stream for stream in streams if stream.get("codec_type") == "video"), {})
     numerator, _, denominator = video.get("avg_frame_rate", "").partition("/")
     rate = number(denominator)
-    choice = format_choice({
-        "format_id": "", "width": video.get("width"), "height": video.get("height"),
-        "fps": (number(numerator) or 0) / rate if rate else None, "vcodec": video.get("codec_name"),
-        "filesize": length,
-    }, "Original quality")
-    return {
-        "kind": "direct", "title": unquote(Path(urlsplit(url).path).stem) or "Video", "video": [choice],
-        "duration": number(metadata.get("format", {}).get("duration")), "audio": [], "subtitles": [],
-        "embeddedAudio": [stream.get("tags", {}).get("language") for stream in streams
-                          if stream.get("codec_type") == "audio"],
-        "embeddedSubtitles": [stream.get("tags", {}).get("language") for stream in streams
-                              if stream.get("codec_type") == "subtitle"],
-    }
+    if plan["video"] and video:
+        details = plan["video"][0]
+        for name, value in (
+            ("width", video.get("width")), ("height", video.get("height")),
+            ("fps", (number(numerator) or 0) / rate if rate else None), ("codec", video.get("codec_name")),
+        ):
+            if not details.get(name) and value:
+                details[name] = value
+    for field, kind in (("embeddedAudio", "audio"), ("embeddedSubtitles", "subtitle")):
+        plan[field] = [stream.get("tags", {}).get("language") for stream in streams if stream.get("codec_type") == kind]
+    if plan["kind"] != "live" and not plan.get("duration"):
+        plan["duration"] = number(metadata.get("format", {}).get("duration"))
+    return plan
 
 
 def describe_error(error):

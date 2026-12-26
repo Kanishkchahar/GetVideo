@@ -67,7 +67,7 @@ async function inspect(card) {
     card.type.textContent = streamKind(card.entry, plan);
     card.picker.show(plan);
     card.submit.textContent = plan.kind === "live" ? "Record live" : "Download";
-    card.feedback.textContent = plan.mediaPlaylist ? "Single HLS rendition" : "";
+    card.feedback.textContent = "";
   } catch (error) {
     if (cards.get(card.entry.url) !== card) return;
     card.feedback.textContent = error.message;
@@ -94,7 +94,7 @@ function createCard(entry) {
   const host = node.querySelector("[data-host]");
   const form = node.querySelector("form");
   const card = {
-    entry, node, form, picker: trackPicker(form), type: node.querySelector("[data-kind]"),
+    entry, node, form, picker: trackPicker(form, node.querySelector("[data-source-details]")), type: node.querySelector("[data-kind]"),
     feedback: node.querySelector("[data-status]"), retry: node.querySelector("[data-retry]"),
     submit: form.querySelector('button[type="submit"]'),
   };
@@ -102,7 +102,7 @@ function createCard(entry) {
   name.title = name.textContent = url.pathname.split("/").filter(Boolean).at(-1) || url.hostname;
   host.title = host.textContent = url.host;
   card.type.textContent = entry.kind;
-  card.feedback.textContent = "Waiting to read stream details…";
+  card.feedback.textContent = "Reading stream…";
   card.retry.addEventListener("click", () => {
     card.retry.hidden = true;
     schedule(card);

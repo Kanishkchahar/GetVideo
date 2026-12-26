@@ -38,9 +38,14 @@ function codecName(value) {
   return value ? codecs[value.toLowerCase().split(".")[0]] ?? value : "";
 }
 
+function resolutionLabel(choice) {
+  if (choice.height === 2160 && choice.width >= 3840) return "4K";
+  if (choice.height === 4320 && choice.width >= 7680) return "8K";
+  return choice.height ? `${choice.height}p` : choice.label;
+}
+
 function videoLabel(choice) {
-  const resolution = choice.height ? `${choice.height}p` : choice.label;
-  return [resolution, choice.fps && `${numerals.format(choice.fps)} fps`, codecName(choice.codec),
+  return [resolutionLabel(choice), choice.fps && `${numerals.format(choice.fps)} fps`, codecName(choice.codec),
     choice.bitrate && `${numerals.format(choice.bitrate)} kb/s`].filter(Boolean).join(" · ");
 }
 
@@ -88,22 +93,26 @@ function available(items, video, group) {
   return items.filter(item => video[group] && item.group === video[group]);
 }
 
-export function trackPicker(form) {
+export function trackPicker(form, details = form.querySelector("#source-details")) {
   const quality = form.querySelector('[name="video"]');
   const audio = form.querySelector('[name="audio"]');
   const subtitles = form.querySelector('[name="subtitle"]');
   const title = form.querySelector('[name="title"]');
   const format = form.querySelector("#format");
-  const details = form.querySelector("#source-details, [data-source-details]");
+  const resolution = form.querySelector("[data-resolution-value]");
   let plan;
 
   function updateDetails() {
     const video = plan.video.find(item => item.id === quality.value);
     const audioTrack = plan.audio.find(item => item.id === audio.value);
+    const embeddedAudio = audio.disabled && embeddedLabel(plan.embeddedAudio, "");
+    const embeddedSubtitles = subtitles.disabled && embeddedLabel(plan.embeddedSubtitles, "");
     const pieces = [video?.width && video.height && `${video.width} × ${video.height}`,
       plan.duration && timeLabel(plan.duration),
       video?.bytes && `${plan.kind === "direct" ? "" : "Video "}${byteSize(video.bytes)}`,
-      audioTrack?.bytes && `Audio ${byteSize(audioTrack.bytes)}`].filter(Boolean);
+      audioTrack?.bytes && `Audio ${byteSize(audioTrack.bytes)}`,
+      embeddedAudio && `Audio: ${embeddedAudio}`,
+      embeddedSubtitles && `Subtitles: ${embeddedSubtitles}`].filter(Boolean);
     details.textContent = pieces.join(" · ");
     details.hidden = !pieces.length;
   }
@@ -120,12 +129,18 @@ export function trackPicker(form) {
     } else {
       const selectable = video?.audio ? [] : audioChoices;
       options(audio, selectable, item => trackLabel(item, "audio"),
-        selectable.length ? "" : video?.audio ? languageName(video.language) || "Included with video" : "No separate audio listed");
+        selectable.length ? "" : embeddedLabel(plan.embeddedAudio,
+          video?.audio ? languageName(video.language) || "Included with video" : "No separate audio listed"));
       options(subtitles, subtitleChoices, item => trackLabel(item, "subtitle"),
-        subtitleChoices.length ? "None" : plan.kind === "live" ? "Unavailable for live recording" : "No subtitles listed");
+        subtitleChoices.length ? "None" : embeddedLabel(plan.embeddedSubtitles,
+          plan.kind === "live" ? "Unavailable for live recording" : "No subtitles listed"));
       audio.value = selectable.some(item => item.id === previousAudio)
         ? previousAudio : (selectable.find(item => item.default) ?? selectable[0])?.id ?? "";
       if (subtitleChoices.some(item => item.id === previousSubtitle)) subtitles.value = previousSubtitle;
+    }
+    if (resolution) {
+      audio.closest("label").hidden = audio.disabled;
+      subtitles.closest("label").hidden = subtitles.disabled;
     }
     updateDetails();
   }
@@ -137,8 +152,13 @@ export function trackPicker(form) {
     show(source) {
       plan = source;
       if (format) format.textContent = labels[plan.kind];
-      options(quality, plan.video, videoLabel, plan.video.length ? "" : "Original quality");
+      options(quality, plan.video, resolution ? resolutionLabel : videoLabel, plan.video.length ? "" : "Original quality");
       quality.disabled = plan.video.length < 2;
+      if (resolution) {
+        quality.hidden = quality.disabled;
+        resolution.hidden = !quality.disabled;
+        resolution.textContent = quality.selectedOptions[0]?.text ?? "Original quality";
+      }
       audio.value = subtitles.value = "";
       updateTracks();
       title.value = plan.title || "Video";

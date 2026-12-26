@@ -63,6 +63,27 @@ class NativeChecks(unittest.TestCase):
         with patch.object(media, "fetch", return_value=response), self.assertRaisesRegex(ValueError, "unencrypted"):
             media.inspect(url)
 
+    def test_single_hls_playlist_reports_dimensions_from_media_probe(self):
+        url = "https://example.test/index.m3u8"
+        playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n"
+        response = FixtureResponse(url, playlist, "application/vnd.apple.mpegurl")
+        extracted = {"formats": [{"format_id": "hls"}]}
+        probed = {"streams": [
+            {"codec_type": "video", "width": 3840, "height": 2160, "avg_frame_rate": "24/1"},
+            {"codec_type": "audio", "tags": {"language": "eng"}},
+        ]}
+        results = [subprocess.CompletedProcess([], 0, json.dumps(value), "") for value in (extracted, probed)]
+        with (
+            patch.object(media, "fetch", return_value=response),
+            patch.object(media.subprocess, "run", side_effect=results) as commands,
+        ):
+            plan = media.inspect(url)
+        self.assertEqual(commands.call_args.args[0][0], "ffprobe")
+        self.assertEqual([(item["id"], item["width"], item["height"]) for item in plan["video"]],
+                         [("hls", 3840, 2160)])
+        self.assertEqual(plan["embeddedAudio"], ["eng"])
+        self.assertEqual(plan["duration"], 4)
+
     def test_parse_byte_ranges_and_gaps(self):
         playlist = """#EXTM3U
 #EXT-X-MEDIA-SEQUENCE:20

@@ -157,7 +157,7 @@ def handle(message):
         if missing := dependencies():
             raise ValueError("Install " + ", ".join(missing) + " to download media.")
         job = {"url": http_url(message["url"])}
-        plan = inspect(job["url"])
+        plan = inspect(job["url"], probe_tracks=False)
         job["title"] = str(message.get("title") or plan["title"])[:160]
         job["kind"] = plan["kind"]
         selected = {}
