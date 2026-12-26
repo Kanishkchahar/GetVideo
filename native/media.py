@@ -25,12 +25,12 @@ def http_url(url):
     return url
 
 
-def fetch(url, byte_range=None):
+def fetch(url, byte_range=None, *, timeout=12):
     headers = {"Accept-Encoding": "identity"}
     if byte_range:
         offset, length = byte_range
         headers["Range"] = f"bytes={offset}-{offset + length - 1}"
-    response = urlopen(Request(http_url(url), headers=headers), timeout=12)
+    response = urlopen(Request(http_url(url), headers=headers), timeout=timeout)
     if byte_range and (
         response.status != 206
         or not response.headers.get("Content-Range", "").startswith(
@@ -82,6 +82,28 @@ def hls_variants(base, rows):
     return variants, renditions
 
 
+def hls_master(url):
+    try:
+        with fetch(url, timeout=2) as response:
+            _, body = read_manifest(response)
+        return any(line.startswith("#EXT-X-STREAM-INF:") for line in hls_rows(body))
+    except HTTPError as error:
+        error.close()
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def inspect_detected(urls):
+    candidates = list(dict.fromkeys(http_url(url) for url in urls[:4]))
+    if not candidates:
+        raise ValueError("No detected playlists are available.")
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(candidates)) as pool:
+        masters = list(pool.map(hls_master, candidates))
+    selected = next((url for url, master in zip(candidates, masters) if master), candidates[0])
+    return {"url": selected, "plan": inspect(selected)}
+
+
 def inspect(url):
     with fetch(url) as response:
         path = urlsplit(response.url).path.lower()
@@ -105,7 +127,7 @@ def inspect(url):
             rows = hls_rows(media)
         if "#EXT-X-ENDLIST" not in rows:
             return {
-                "kind": "live", "title": "Live HLS",
+                "kind": "live", "title": "Live HLS", "mediaPlaylist": not variants,
                 "video": [format_choice({
                     "format_id": str(index), "resolution": variant.get("RESOLUTION"),
                     "fps": variant.get("FRAME-RATE"),
@@ -173,6 +195,7 @@ def inspect(url):
             subtitle_choices.append({**choice, "ext": entry["ext"]})
     return {
         "kind": "hls" if hls else "dash", "title": info.get("title") or "Video",
+        "mediaPlaylist": hls and not variants,
         "duration": number(info.get("duration")) or duration,
         "video": video_choices, "audio": audio_choices, "subtitles": subtitle_choices,
     }

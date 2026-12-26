@@ -42,7 +42,7 @@ a { color: var(--accent); font-weight: 650; text-underline-offset: .16em; }
 .downloads { margin-top: 2rem; }
 .section-heading { margin-bottom: .65rem; }
 .section-heading small { overflow-wrap: anywhere; }
-.jobs, .detected { list-style: none; padding: 0; margin: 0; }
+.jobs { list-style: none; padding: 0; margin: 0; }
 .jobs { display: grid; gap: .65rem; }
 .job { background: white; border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; display: grid; gap: .5rem; }
 .job-header { display: flex; justify-content: space-between; gap: .75rem; }
@@ -61,14 +61,9 @@ progress { accent-color: var(--accent); width: 100%; }
 .popup { width: 365px; padding: 1rem; }
 .popup p { padding-block: .75rem; font-size: .88rem; }
 .popup-header a { font-size: .84rem; }
-.detected { display: grid; gap: .5rem; margin-top: .75rem; max-height: 21rem; overflow: auto; padding: .2rem; }
-.stream-button {
-  width: 100%; display: grid; gap: .15rem; text-align: left; overflow-wrap: anywhere;
-  background: white; color: var(--accent); border: 1px solid var(--line);
-}
-.stream-button span { color: var(--muted); font-size: .78rem; font-weight: 500; }
 #picker-panel { margin-top: .7rem; }
 #popup-feedback:empty { display: none; }
+#detection { margin-top: .7rem; }
 #popup-download { margin-top: .75rem; }
 #popup-download .source-details { padding-block: .2rem; }
 #popup-download .track-row { grid-template-columns: 1fr; }

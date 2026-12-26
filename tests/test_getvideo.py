@@ -117,7 +117,7 @@ class MediaChecks(unittest.TestCase):
                         "-hls_time", "1", "-hls_list_size", "0", "index.m3u8"],
                        cwd=audio, check=True, capture_output=True)
 
-    def fake_fetch(self, url, span=None):
+    def fake_fetch(self, url, span=None, *, timeout=12):
         relative = urlsplit(url).path.lstrip("/")
         path = self.root / relative
         types = {".m3u8": "application/vnd.apple.mpegurl", ".mpd": "application/dash+xml"}
@@ -282,6 +282,7 @@ yt_dlp.main()
                 plan = media.inspect(source)
                 self.assertEqual(plan["kind"], kind)
                 self.assertTrue(plan["video"])
+                self.assertEqual(plan["mediaPlaylist"], kind == "hls")
                 job = {"url": source, "video": plan["video"][0]["id"]}
                 if kind == "dash":
                     self.assertTrue(plan["audio"])
@@ -329,7 +330,10 @@ yt_dlp.main()
             tempfile.TemporaryDirectory() as temp, patch.object(media, "fetch", self.fake_fetch),
             patch.object(media, "YTDLP", cli),
         ):
-            plan = media.inspect(source)
+            detected = media.inspect_detected(["https://fixtures.example.test/hls/index.m3u8", source])
+            self.assertEqual(detected["url"], source)
+            plan = detected["plan"]
+            self.assertFalse(plan["mediaPlaylist"])
             high, low = plan["video"]
             self.assertEqual((high["height"], high["fps"], low["height"]), (180, 12, 90))
             self.assertEqual(high["audioGroup"], "main")

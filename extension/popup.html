@@ -12,12 +12,11 @@
     <strong class="brand">GetVideo</strong>
     <a href="dashboard.html" target="_blank">Open dashboard</a>
   </header>
-  <p id="detection-status" class="muted" role="status"></p>
-  <button id="detection" type="button">Enable stream detection</button>
-  <ul id="detected" class="detected"></ul>
+  <p id="detection-status" class="muted" role="status">Checking this tab…</p>
   <section id="picker-panel" hidden>
-    <button id="back" type="button" class="secondary">Back to streams</button>
+    <label>Stream<select id="stream"></select></label>
     <p id="popup-feedback" class="muted" role="status"></p>
+    <button id="retry" type="button" class="secondary" hidden>Retry inspection</button>
     <form id="popup-download" hidden>
       <strong id="format"></strong>
       <p id="source-details" class="source-details muted" hidden></p>
@@ -30,5 +29,6 @@
       <button type="submit"></button>
     </form>
   </section>
+  <button id="detection" type="button" class="secondary" hidden>Enable stream detection</button>
 </body>
 </html>

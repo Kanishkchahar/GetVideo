@@ -5,81 +5,104 @@ const [tab] = await extensionApi.tabs.query({active: true, currentWindow: true})
 const key = `tab:${tab?.id}`;
 const button = document.querySelector("#detection");
 const status = document.querySelector("#detection-status");
-const list = document.querySelector("#detected");
+const stream = document.querySelector("#stream");
 const panel = document.querySelector("#picker-panel");
-const back = document.querySelector("#back");
 const feedback = document.querySelector("#popup-feedback");
+const retry = document.querySelector("#retry");
 const form = document.querySelector("#popup-download");
+const submit = form.querySelector('button[type="submit"]');
 const picker = trackPicker(form);
 
 let enabled;
 let current;
+let inspection = 0;
+let renderRequest = 0;
+let starting = false;
 
-async function render() {
-  enabled = await extensionApi.permissions.contains(permission);
-  const entries = (await extensionApi.storage.session.get(key))[key] ?? [];
-  button.textContent = enabled ? "Disable stream detection" : "Enable stream detection";
-  status.textContent = entries.length ? "Streams on this tab" : enabled
-    ? "Play a video to detect its media link."
-    : "Allow site access to detect streams as you play them.";
-  list.replaceChildren(...entries.map(entry => {
-    const select = document.createElement("button");
-    const url = new URL(entry.url);
-    const label = url.pathname.split("/").at(-1);
-    select.type = "button";
-    select.className = "stream-button";
-    const name = document.createElement("strong");
-    name.textContent = label || url.hostname;
-    const type = document.createElement("span");
-    type.textContent = `${entry.kind} · Choose tracks`;
-    select.append(name, type);
-    select.addEventListener("click", () => inspectStream(entry.url));
-    const row = document.createElement("li");
-    row.append(select);
-    return row;
-  }));
+function isPlaylist(entry) {
+  return ["HLS", "DASH"].includes(entry.kind);
 }
 
-async function inspectStream(url) {
-  current = url;
-  panel.hidden = false;
-  list.hidden = status.hidden = button.hidden = true;
-  picker.hide();
-  feedback.textContent = "Inspecting stream…";
-  back.focus();
-  try {
-    const plan = await call("inspect", {url});
-    if (current !== url) return;
-    picker.show(plan);
-    feedback.textContent = "";
-  } catch (error) {
-    if (current === url) feedback.textContent = error.message;
+function streamLabel(entry) {
+  const url = new URL(entry.url);
+  const filename = url.pathname.split("/").at(-1);
+  return `${entry.kind} · ${filename || url.hostname}`;
+}
+
+async function render() {
+  const request = ++renderRequest;
+  const [permissionGranted, stored] = await Promise.all([
+    extensionApi.permissions.contains(permission), extensionApi.storage.session.get(key),
+  ]);
+  if (request !== renderRequest || starting) return;
+  enabled = permissionGranted;
+  const entries = stored[key] ?? [];
+  const ordered = [...entries].sort((a, b) => Number(isPlaylist(b)) - Number(isPlaylist(a)));
+  button.textContent = enabled ? "Disable stream detection" : "Enable stream detection";
+  button.hidden = false;
+  status.hidden = Boolean(entries.length);
+  status.textContent = enabled ? "Play a video to detect its media link." : "Allow site access to detect playing videos.";
+  panel.hidden = !entries.length;
+  stream.replaceChildren(...ordered.map(entry => new Option(streamLabel(entry), entry.url)));
+  stream.disabled = ordered.length < 2;
+  const next = ordered.find(entry => entry.url === current)?.url ?? ordered[0]?.url;
+  if (next) stream.value = next;
+  if (next !== current) {
+    const hls = ordered[0]?.kind === "HLS" ? ordered.filter(entry => entry.kind === "HLS") : [];
+    void inspectStream(next, hls.slice(0, 4).map(entry => entry.url));
   }
 }
 
-back.addEventListener("click", () => {
-  current = null;
-  panel.hidden = true;
-  list.hidden = status.hidden = button.hidden = false;
+async function inspectStream(url, alternatives = []) {
+  current = url;
+  const request = ++inspection;
   picker.hide();
-  list.querySelector("button")?.focus();
-});
+  retry.hidden = true;
+  if (!url) {
+    feedback.textContent = "";
+    return;
+  }
+  feedback.textContent = "Reading resolution, audio and subtitles…";
+  try {
+    const selected = alternatives.length > 1
+      ? await call("inspect-detected", {urls: alternatives})
+      : {url, plan: await call("inspect", {url})};
+    if (request !== inspection) return;
+    current = stream.value = selected.url;
+    picker.show(selected.plan);
+    feedback.textContent = selected.plan.mediaPlaylist
+      ? "This link contains one HLS rendition. The master playlist lists any other available tracks."
+      : "";
+  } catch (error) {
+    if (request !== inspection) return;
+    feedback.textContent = error.message;
+    retry.textContent = "Retry inspection";
+    retry.hidden = false;
+  }
+}
+
+stream.addEventListener("change", () => void inspectStream(stream.value));
+retry.addEventListener("click", () => void inspectStream(current));
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
-  const source = current;
-  const submit = form.querySelector('button[type="submit"]');
-  submit.disabled = back.disabled = true;
+  if (starting || form.hidden) return;
+  starting = true;
+  submit.disabled = stream.disabled = button.disabled = true;
   feedback.textContent = "";
   try {
-    const job = await call("start", {url: source, ...picker.selection()});
+    const job = await call("start", {url: current, ...picker.selection()});
     picker.hide();
     feedback.textContent = job.kind === "live" ? "Recording started. See the dashboard for progress." :
       "Download started. See the dashboard for progress.";
+    retry.textContent = "Show track options";
+    retry.hidden = false;
   } catch (error) {
     feedback.textContent = error.message;
   } finally {
-    submit.disabled = back.disabled = false;
+    starting = false;
+    submit.disabled = button.disabled = false;
+    await render();
   }
 });
 
